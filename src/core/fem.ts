@@ -57,6 +57,11 @@ export interface Level {
   /** penalty springs: node ids and symmetric 3x3 blocks (xx, yy, zz, xy, yz, zx) */
   penNode: Int32Array;
   penS: Float64Array;
+  /**
+   * Galerkin coarse operator (topology optimisation): one 24x24 element matrix per element, Pᵀ K_fine P of the
+   * element's 8 children (row-major, nEl·576). When set it replaces Ke · elW on this level.
+   */
+  Kel?: Float64Array;
   /** parallel y = K_el x (set by a MatvecPool); without it the element loop runs on this thread */
   par?: (x: Float64Array, y: Float64Array) => void;
 }
@@ -145,9 +150,13 @@ export function buildLevel(
 }
 
 export function computeDiag(L: Level): void {
-  const { Ke, elNodes, elW, nEl, diag, fixed } = L;
+  const { Ke, elNodes, elW, nEl, diag, fixed, Kel } = L;
   diag.fill(0);
-  for (let e = 0; e < nEl; e++) {
+  if (Kel) {
+    for (let e = 0; e < nEl; e++)
+      for (let r = 0; r < 24; r++) diag[elNodes[e * 8 + ((r / 3) | 0)] * 3 + (r % 3)] += Kel[e * 576 + r * 25];
+  }
+  else for (let e = 0; e < nEl; e++) {
     const w = elW ? elW[e] : 1;
     for (let a = 0; a < 8; a++) {
       const n = elNodes[e * 8 + a];
@@ -222,7 +231,8 @@ export function elasticForce(L: Level, x: Float64Array, y: Float64Array): void {
 
 /** y = K x (fixed DOFs: x assumed 0, y set to 0). */
 export function matvec(L: Level, x: Float64Array, y: Float64Array): void {
-  if (L.par) L.par(x, y);
+  if (L.Kel) kelMatvec(L, x, y);
+  else if (L.par) L.par(x, y);
   else {
     y.fill(0);
     kernelFor(L.K1)(L.elNodes, L.elW, L.nEl, L.scale, x, y);
@@ -303,6 +313,15 @@ const coarseCellMap = new WeakMap<Level, Int32Array>();
 export function reweightHierarchy(levels: Level[]): void {
   computeDiag(levels[0]);
   levels[0].lmax = estimateLmax(levels[0]);
+  if (levels.length > 1 && levels[1].Kel) {
+    for (let l = 1; l < levels.length; l++) {
+      galerkinLevel(levels[l - 1], levels[l]);
+      computeDiag(levels[l]);
+      levels[l].lmax = estimateLmax(levels[l]);
+      if (levels[l].chol) factorCoarsest(levels[l]);
+    }
+    return;
+  }
   for (let l = 1; l < levels.length; l++) {
     const fine = levels[l - 1], coarse = levels[l];
     let map = coarseCellMap.get(coarse);
@@ -329,16 +348,17 @@ export function reweightHierarchy(levels: Level[]): void {
 export function factorCoarsest(L: Level): void {
   const n = L.nNodes * 3;
   const A = new Float64Array(n * n);
-  const { Ke, elNodes, elW, nEl, fixed } = L;
+  const { Ke, elNodes, elW, nEl, fixed, Kel } = L;
   for (let e = 0; e < nEl; e++) {
     const w = elW ? elW[e] : 1;
+    const M = Kel ? Kel.subarray(e * 576, e * 576 + 576) : Ke, wm = Kel ? 1 : w;
     for (let a = 0; a < 24; a++) {
       const ga = elNodes[e * 8 + ((a / 3) | 0)] * 3 + (a % 3);
       if (fixed[ga]) continue;
       for (let b = 0; b < 24; b++) {
         const gb = elNodes[e * 8 + ((b / 3) | 0)] * 3 + (b % 3);
         if (fixed[gb]) continue;
-        A[ga * n + gb] += w * Ke[a * 24 + b];
+        A[ga * n + gb] += wm * M[a * 24 + b];
       }
     }
   }
@@ -394,6 +414,142 @@ export const COARSEST_MAX_DOFS = 900;
 const DENSE_MAX_DOFS = 2400;
 
 /** Build the multigrid hierarchy from a fine level whose `fixed` is already set. */
+/** corner offsets of the local nodes (hex8.NODE_SIGNS order) */
+const CORNER = [[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0], [0, 0, 1], [1, 0, 1], [1, 1, 1], [0, 1, 1]];
+/** trilinear interpolation of a child's 8 nodes from its parent's 8 corners, per child position (8×8 each) */
+const CHILD_P: Float64Array[] = CORNER.map((pos) => {
+  const P = new Float64Array(64);
+  for (let i = 0; i < 8; i++)
+    for (let j = 0; j < 8; j++) {
+      let w = 1;
+      for (let d = 0; d < 3; d++) { const t = (pos[d] + CORNER[i][d]) / 2; w *= CORNER[j][d] ? t : 1 - t; }
+      P[i * 8 + j] = w;
+    }
+  return P;
+});
+
+/** Pᵀ K P for one child: K (24x24) of the child, added with factor f into out (24x24) of the parent */
+function addGalerkin(K: Float64Array, ko: number, P: Float64Array, f: number, out: Float64Array, oo: number, T: Float64Array): void {
+  // T = K P (per displacement component)
+  for (let r = 0; r < 24; r++)
+    for (let J = 0; J < 8; J++)
+      for (let d = 0; d < 3; d++) {
+        let v = 0;
+        for (let k = 0; k < 8; k++) { const p = P[k * 8 + J]; if (p !== 0) v += K[ko + r * 24 + k * 3 + d] * p; }
+        T[r * 24 + J * 3 + d] = v;
+      }
+  for (let I = 0; I < 8; I++)
+    for (let d = 0; d < 3; d++)
+      for (let c = 0; c < 24; c++) {
+        let v = 0;
+        for (let i = 0; i < 8; i++) { const p = P[i * 8 + I]; if (p !== 0) v += p * T[(i * 3 + d) * 24 + c]; }
+        out[oo + (I * 3 + d) * 24 + c] += f * v;
+      }
+}
+
+/** unit-weight child matrices of level 1: A_pos = Pᵀ K1 P per child position (cached per K1) */
+const childUnitCache = new WeakMap<Float64Array, Float64Array>();
+function childUnit(K1: Float64Array): Float64Array {
+  let A = childUnitCache.get(K1);
+  if (A) return A;
+  A = new Float64Array(8 * 576);
+  const T = new Float64Array(576);
+  for (let p = 0; p < 8; p++) addGalerkin(K1, 0, CHILD_P[p], 1, A, p * 576, T);
+  childUnitCache.set(K1, A);
+  return A;
+}
+
+/** fine element → its parent element on the next level and its position in it (cached) */
+const parentCache = new WeakMap<Level, { parent: Int32Array; pos: Uint8Array }>();
+function parentsOf(fine: Level, coarse: Level): { parent: Int32Array; pos: Uint8Array } {
+  let r = parentCache.get(fine);
+  if (r) return r;
+  const map = new Int32Array(coarse.nx * coarse.ny * coarse.nz).fill(-1);
+  for (let e = 0; e < coarse.nEl; e++) map[coarse.elCell[e]] = e;
+  const parent = new Int32Array(fine.nEl), pos = new Uint8Array(fine.nEl);
+  const fnx = fine.nx, fny = fine.ny, cx = coarse.nx, cy = coarse.ny;
+  for (let e = 0; e < fine.nEl; e++) {
+    const c = fine.elCell[e];
+    const i = c % fnx, j = Math.floor(c / fnx) % fny, k = Math.floor(c / (fnx * fny));
+    parent[e] = map[(i >> 1) + cx * ((j >> 1) + cy * (k >> 1))];
+    const a = i & 1, b = j & 1, z = k & 1;
+    pos[e] = CORNER.findIndex((q) => q[0] === a && q[1] === b && q[2] === z);
+  }
+  r = { parent, pos };
+  parentCache.set(fine, r);
+  return r;
+}
+
+/** Galerkin element matrices of `coarse` from the (weighted or Galerkin) element matrices of `fine` */
+function galerkinLevel(fine: Level, coarse: Level): void {
+  const Kel = coarse.Kel ?? (coarse.Kel = new Float64Array(coarse.nEl * 576));
+  Kel.fill(0);
+  const { parent, pos } = parentsOf(fine, coarse);
+  if (fine.Kel) {
+    const T = new Float64Array(576);
+    for (let e = 0; e < fine.nEl; e++) addGalerkin(fine.Kel, e * 576, CHILD_P[pos[e]], 1, Kel, parent[e] * 576, T);
+  } else {
+    const A = childUnit(fine.K1), w = fine.elW;
+    for (let e = 0; e < fine.nEl; e++) {
+      const f = fine.scale * (w ? w[e] : 1), o = parent[e] * 576, ao = pos[e] * 576;
+      for (let q = 0; q < 576; q++) Kel[o + q] += f * A[ao + q];
+    }
+  }
+}
+
+/**
+ * Switches the coarse levels to Galerkin operators Pᵀ K P (element by element, exact for the trilinear
+ * prolongation of the V-cycle). The averaged weights of coarsen() describe thin members badly when the densities
+ * jump by 10⁹ (topology optimisation); the Galerkin levels keep the stiffness the fine level actually has.
+ * Coarse levels then run on this thread (they are ≤ 1/8 of the work).
+ */
+export function useGalerkin(levels: Level[]): void {
+  for (let l = 1; l < levels.length; l++) levels[l].par = undefined;
+  for (let l = 1; l < levels.length; l++) {
+    galerkinLevel(levels[l - 1], levels[l]);
+    computeDiag(levels[l]);
+    levels[l].lmax = estimateLmax(levels[l]);
+    if (levels[l].chol || (l === levels.length - 1 && levels[l].nNodes * 3 <= DENSE_MAX_DOFS)) factorCoarsest(levels[l]);
+  }
+}
+
+/** y = K x with one stored matrix per element (unrolled like kernelFor; plain loop if code generation is blocked) */
+type KelKernel = (en: Int32Array, K: Float64Array, nEl: number, x: Float64Array, y: Float64Array) => void;
+let kelKernel: KelKernel | null = null;
+function makeKelKernel(): KelKernel {
+  try {
+    const lines: string[] = ['for (let e = 0; e < nEl; e++) {', ' const o = e * 8, m = e * 576;'];
+    for (let a = 0; a < 8; a++) lines.push(` const n${a} = en[o + ${a}] * 3;`);
+    for (let a = 0; a < 8; a++) for (let d = 0; d < 3; d++) lines.push(` const x${a * 3 + d} = x[n${a} + ${d}];`);
+    for (let r = 0; r < 24; r++) {
+      const terms: string[] = [];
+      for (let c = 0; c < 24; c++) terms.push(`K[m + ${r * 24 + c}] * x${c}`);
+      lines.push(` y[n${(r / 3) | 0} + ${r % 3}] += ${terms.join(' + ')};`);
+    }
+    lines.push('}');
+    return new Function('en', 'K', 'nEl', 'x', 'y', lines.join('\n')) as KelKernel;
+  } catch {
+    return (en, K, nEl, x, y) => {
+      const xe = new Float64Array(24), dof = new Int32Array(24);
+      for (let e = 0; e < nEl; e++) {
+        for (let a = 0; a < 8; a++) {
+          const n3 = en[e * 8 + a] * 3;
+          for (let d = 0; d < 3; d++) { dof[a * 3 + d] = n3 + d; xe[a * 3 + d] = x[n3 + d]; }
+        }
+        for (let r = 0; r < 24; r++) {
+          let v = 0;
+          for (let c = 0; c < 24; c++) v += K[e * 576 + r * 24 + c] * xe[c];
+          y[dof[r]] += v;
+        }
+      }
+    };
+  }
+}
+function kelMatvec(L: Level, x: Float64Array, y: Float64Array): void {
+  y.fill(0);
+  (kelKernel ??= makeKelKernel())(L.elNodes, L.Kel!, L.nEl, x, y);
+}
+
 export function buildHierarchy(fine: Level, Ke1: Float64Array, E: number, pool?: MatvecPool): Level[] {
   computeDiag(fine);
   const levels = [fine];

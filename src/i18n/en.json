@@ -1034,6 +1034,7 @@
   "gen.tag.symDropped": "mirroring did not fit",
   "gen.tag.from": "continued from no. {n}",
   "gen.tag.fine": "fine",
+  "gen.tag.coarse": "coarse grid",
   "gen.tag.overhang": "no overhangs",
   "gen.coarseFine": "Coarse first, then fine",
   "gen.coarseFineHelp": "All proposals are computed on a coarse grid first ({p} % of the voxels). Then the best proposal of each shape group – at most {n} – is computed again on the fine grid, starting from its coarse shape. Saves time when many proposals are computed.",

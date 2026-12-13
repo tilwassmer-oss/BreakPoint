@@ -89,6 +89,7 @@ export function GenGallery(p: {
     if (v.weights) out.push(t('gen.tag.w', { w: v.weights.map((w) => fmt(w, 2)).join(' / ') }));
     if (v.similar) out.push(t('gen.tag.similar'));
     if (v.fine) out.push(t('gen.tag.fine'));
+    else if (v.coarse) out.push(t('gen.tag.coarse'));
     if (v.overhang) out.push(t('gen.tag.overhang'));
     return out;
   };

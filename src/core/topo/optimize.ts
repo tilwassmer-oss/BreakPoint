@@ -10,9 +10,10 @@
  *   the check of the result).
  * - Objective Σ_k w_k c_k / c_k⁰ over the load cases (c_k = f_kᵀu_k, c_k⁰ at the start design), constraint
  *   V(ρ̄) ≤ V_f · V_domain. Update by MMA (gd/mma.ts); optimality criteria as a fallback.
- * - Solver: the multigrid PCG of the analysis; the coarse levels get the averaged element weights
- *   (reweightHierarchy), every solve starts from the previous displacement, and the tolerance follows β
- *   (1e-3 for β ≤ 2, 1e-4 for β ≤ 8, 1e-6 at β = 16 and for the final design).
+ * - Solver: the multigrid PCG of the analysis; the coarse levels are Galerkin operators Pᵀ K P of the densities
+ *   (fem.useGalerkin, renewed by reweightHierarchy; the averaged weights of the analysis describe thin members
+ *   badly and need far more CG iterations here), every solve starts from the previous displacement, and the tolerance follows β
+ *   (1e-3 for β ≤ 2, 1e-4 above, 1e-6 for the full part and the final design).
  *
  * Mode B "as light as possible" (gd/stress.ts): minimum V(ρ̄)/V_domain subject to c_n·PN(g) ≤ 1/SF_target, PN the
  * p-norm (P = 8) of the relaxed failure index of every design voxel and load case, c_n = max g / PN adapted every
@@ -21,7 +22,7 @@
  * The self weight is not part of the objective (it would depend on the design); the result is checked by the
  * normal analysis.
  */
-import { reweightHierarchy, solvePCG, type Level } from '../fem';
+import { reweightHierarchy, solvePCG, useGalerkin, type Level } from '../fem';
 import type { Vec3 } from '../mesh';
 import { MMA } from './mma';
 import { stressPNorm, type StressSpec } from './stress';
@@ -61,6 +62,8 @@ export interface TopoOptions {
   eMin?: number;
   /** MMA move limit (default 0.2 in mode A, 0.05 in mode B: the stress constraint is strongly non-linear) */
   move?: number;
+  /** Galerkin coarse levels in the solver (default true; false = averaged weights, for comparisons) */
+  galerkin?: boolean;
   /** start field (topo/start.ts; default uniform) */
   start?: StartField;
   /**
@@ -286,6 +289,7 @@ export function optimizeTopology(inp: TopoInput, opt: TopoOptions, progress?: (p
     return simW * pen;
   };
 
+  if (opt.galerkin !== false) useGalerkin(levels);
   // the full part first: reference compliance and warm start
   const us: (Float64Array | undefined)[] = forces.map(() => undefined);
   const full = compliances(levels, base, forces, new Float64Array(n).fill(1), penal, us, 1e-6);
@@ -306,14 +310,15 @@ export function optimizeTopology(inp: TopoInput, opt: TopoOptions, progress?: (p
   const move0 = opt.move ?? (light ? 0.05 : 0.2);
   let xAcc: Float64Array | null = null, gAcc = Infinity, rejects = 0;
   let cRef: number[] | null = null;
-  let C = C0, change = 1, it = 0, converged = false, betaSince = 0, ok = 0;
+  let C = C0, change = 1, it = 0, converged = false, betaSince = 0, ok = 0, flat = 0, fPrev = Infinity;
   const proj = () => projections(grid, L0.elCell, rho);
   // β steps every 40 iterations at most; a smaller budget (fast mode) still reaches β = 16 with time to settle
   const betaEvery = Math.max(10, Math.min(40, Math.floor((maxIter - 20) / 5)));
 
   for (it = 1; it <= maxIter; it++) {
     // the design update needs only a rough solution while the projection is soft; the warm start keeps it cheap
-    const tol = projection ? (beta <= 2 ? 1e-3 : beta <= 8 ? 1e-4 : 1e-6) : 1e-5;
+    // (1e-4 suffices for the sensitivities also at β = 16; the final design is solved to 1e-6 below)
+    const tol = projection ? (beta <= 2 ? 1e-3 : 1e-4) : 1e-5;
     const s = compliances(levels, base, forces, rho, penal, us, tol, eMin);
     C = s.c.reduce((a, b) => a + b, 0);
     if (!cRef) cRef = s.c.map((c) => Math.max(c, 1e-300));
@@ -395,6 +400,12 @@ export function optimizeTopology(inp: TopoInput, opt: TopoOptions, progress?: (p
     const feasible = light ? gB <= 0.01 : volumeOf(rho) / vTarget - 1 <= 1e-3;
     ok = (!projection || beta >= betaMax) && change < 0.01 && feasible ? ok + 1 : 0;
     if (ok >= 5) { converged = true; break; }
+    // at the sharpest projection single grey elements can keep flipping although the shape is done: the objective
+    // (compliance, or mass in mode B) changing by less than 0.1 % for 10 iterations also counts as settled
+    const fNow = light ? v : C;
+    flat = (!projection || beta >= betaMax) && feasible && Math.abs(fNow - fPrev) <= 1e-3 * Math.abs(fPrev) ? flat + 1 : 0;
+    fPrev = fNow;
+    if (flat >= 10 && betaSince >= 10) { converged = true; break; }
     betaSince++;
     // no step in the last iterations: the volume needs a few iterations to settle after a step
     if (heaviside && beta < betaMax && it <= maxIter - 10 && (change < 0.01 || betaSince >= betaEvery) && (!light || gB <= 0.02)) {

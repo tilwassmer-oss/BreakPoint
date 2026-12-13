@@ -1034,6 +1034,7 @@
   "gen.tag.symDropped": "Spiegelung passte nicht",
   "gen.tag.from": "weiter von Nr. {n}",
   "gen.tag.fine": "fein",
+  "gen.tag.coarse": "grob gerechnet",
   "gen.tag.overhang": "ohne Überhänge",
   "gen.coarseFine": "Erst grob, dann fein",
   "gen.coarseFineHelp": "Alle Vorschläge werden zuerst auf einem groben Raster gerechnet ({p} % der Würfel). Danach wird von jeder Formgruppe der beste Vorschlag – höchstens {n} – fein nachgerechnet, ausgehend von seiner groben Form. Spart Zeit, wenn viele Vorschläge gerechnet werden.",
