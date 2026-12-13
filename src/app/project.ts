@@ -104,6 +104,7 @@ export function migrateGenParams(raw: unknown): GenParams | undefined {
       diversity: { count: Math.max(1, Math.min(8, Math.round(d.count))), seed: d.seed,
         vary: { seed: !!v.seed, weights: !!v.weights, symmetry: !!v.symmetry, space: !!v.space, similar: !!v.similar } },
     } : {}),
+    ...(p.coarseFine === true ? { coarseFine: true } : {}),
   };
 }
 

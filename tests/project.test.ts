@@ -65,7 +65,7 @@ describe('project file', () => {
     };
     const bad = { ...v, params: { ...v.params, mode: 'x' } } as unknown as ProjectVariant;
     const broken: ProjectVariant = { ...v, stored: { ...v.stored!, res: { ...v.stored!.res, rhoQ: new Uint8Array(3) } } };
-    const params: GenParams = { mode: 'stiff', values: [0.25, 0.35], rMins: [null], materials: ['pla'], diversity: { count: 3, seed: 11, vary: { seed: true, weights: false, symmetry: true, space: false, similar: true } } };
+    const params: GenParams = { mode: 'stiff', values: [0.25, 0.35], rMins: [null], materials: ['pla'], diversity: { count: 3, seed: 11, vary: { seed: true, weights: false, symmetry: true, space: false, similar: true } }, coarseFine: true };
     const q = await decodeProject(await encodeProject({ ...base, gen: { params, variants: [v, bad, broken, { ...v, state: 'queued', stored: undefined }] } }));
     const st = q.gen!.variants;
     expect(q.gen!.params).toEqual(params);
