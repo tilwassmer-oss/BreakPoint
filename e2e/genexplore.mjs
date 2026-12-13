@@ -45,12 +45,14 @@ await page.locator('[data-overhang]').check();
 await page.locator('[data-overhang-dir="+X"]').click();
 res.overhangDir = await page.locator('[data-overhang-dir].on').getAttribute('data-overhang-dir');
 // one share of material (30 %), three shapes each, coarse first then fine
-for (const v of ['0.25', '0.35']) {
+// the chip's label covers its checkbox: toggle by clicking the label
+const chip = async (v, on) => {
   const box = page.locator(`[data-study-value="${v}"]`);
-  if (await box.isChecked()) await box.uncheck();
-}
-// 0.3 is not offered as a chip; 0.25 stays the only value
-await page.locator('[data-study-value="0.25"]').check();
+  if ((await box.isChecked()) !== on) await page.locator('label.study-chip', { has: box }).click();
+};
+await chip('0.25', true);
+for (const v of ['0.15', '0.35', '0.5']) await chip(v, false);
+res.values = await page.locator('[data-study-value]').evaluateAll((els) => els.filter((e) => e.checked).map((e) => e.getAttribute('data-study-value')));
 await page.locator('[data-div-count="3"]').click();
 res.vary = await page.locator('[data-div-vary]').evaluateAll((els) => els.map((e) => `${e.getAttribute('data-div-vary')}:${e.checked}`));
 await page.locator('[data-gen-cf]').check();
