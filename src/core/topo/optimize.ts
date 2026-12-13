@@ -30,6 +30,9 @@ import { isoSurface, taubin } from './geometry';
 import { overlap, resample, startDesign, type DensityField, type StartField } from './start';
 import { Chain, ConeFilter, FixTags, GaussFilter, Heaviside, OverhangFilter, TAG_DESIGN, TAG_KEEP, TAG_VOID, type Stage } from './pipeline';
 
+/** overlap with an earlier proposal that is free of the similarity penalty (share of its material) */
+export const SIM_FREE = 0.6;
+
 export interface TopoOptions {
   /** objective: 'stiff' = mode A (maximum stiffness for a share of the material), 'light' = mode B (least
    * material that keeps the stresses below the allowable stress / sfTarget) */
@@ -61,10 +64,11 @@ export interface TopoOptions {
   /** start field (topo/start.ts; default uniform) */
   start?: StartField;
   /**
-   * similarity penalty (generative design): objective + weight · Σ_j S_j, S_j the share of reference design j's
-   * material that the design covers. Pushes a proposal away from those already found.
+   * similarity penalty (generative design): objective + weight · Σ_j max(0, S_j − free)², S_j the share of
+   * reference design j's material that the design covers. Pushes a proposal away from those already found, but only
+   * the overlap above `free` (default SIM_FREE) costs: proposals may share the main load path.
    */
-  similarTo?: { fields: DensityField[]; weight: number };
+  similarTo?: { fields: DensityField[]; weight: number; free?: number };
   /** runTopology: leave out mirror planes of the set-up that supports and loads do not share (hint 'symDropped') */
   symmetryFit?: boolean;
   /** overhang filter (Langelaar): build direction, no member leans more than 45° from it (default: the set-up's) */
@@ -264,15 +268,22 @@ export function optimizeTopology(inp: TopoInput, opt: TopoOptions, progress?: (p
   const simRefs = opt.similarTo?.fields.length && opt.similarTo.weight > 0
     ? opt.similarTo.fields.map((f) => resample(f, grid, L0.elCell).map((q, e) => (tags[e] === TAG_DESIGN ? Math.min(1, Math.max(0, q)) : 0)))
     : [];
-  const simW = opt.similarTo?.weight ?? 0;
+  const simW = opt.similarTo?.weight ?? 0, simFree = opt.similarTo?.free ?? SIM_FREE;
   let simNow = 0;
-  /** adds weight · Σ_j ∂S_j/∂ρ̄ to d (scaled), returns Σ_j S_j */
+  /** adds weight · Σ_j ∂/∂ρ̄ max(0, S_j − free)² to d (scaled), returns the penalty */
   const addSim = (d: Float64Array, scale: number) => {
     if (!simRefs.length) return 0;
     const o = overlap(rho, simRefs, elVol);
-    for (const ds of o.ds) for (let e = 0; e < n; e++) d[e] += scale * simW * ds[e];
+    let pen = 0;
+    o.ds.forEach((ds, j) => {
+      const ex = o.s[j] - simFree;
+      if (ex <= 0) return;
+      pen += ex * ex;
+      const f = scale * simW * 2 * ex;
+      for (let e = 0; e < n; e++) d[e] += f * ds[e];
+    });
     simNow = Math.max(...o.s);
-    return o.s.reduce((a, b) => a + b, 0);
+    return simW * pen;
   };
 
   // the full part first: reference compliance and warm start
