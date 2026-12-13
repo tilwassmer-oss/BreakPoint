@@ -27,7 +27,10 @@ export function TopoResultPanel(props: {
   const stiff = d.compliance > 0 ? d.compliance0 / d.compliance : 0;
   const kept = d.volumeSolid;
   // the share refers to the design space (larger than the part if it was extended)
-  const massKept = (d.domainMassG ?? d.massG) * kept;
+  const massFull = d.domainMassG ?? d.massG;
+  const massKept = massFull * kept;
+  // design space larger than the part (generative design): shares and stiffness refer to the filled design space
+  const spaceLarger = massFull > d.massG * 1.01;
   // stiffness per material compared to the full part: > 1 means the material is used better
   const perMat = kept > 0 ? stiff / kept : 0;
   const light = props.mode === 'light';
@@ -45,7 +48,7 @@ export function TopoResultPanel(props: {
         <h2>{t('topo.resultTitle')} <span class="beta">Beta</span></h2>
         <p>{light
           ? t('topo.summaryLight', { p: fmt(kept * 100, 0), sf: fmt(props.sfTarget, 1) })
-          : t('topo.summary', { p: fmt(kept * 100, 0), s: fmt(stiff * 100, 0) })}</p>
+          : t(spaceLarger ? 'topo.summarySpace' : 'topo.summary', { p: fmt(kept * 100, 0), s: fmt(stiff * 100, 0) })}</p>
         <table class="values">
           <tbody>
             <tr><td>{t('topo.kept')}</td><td>{fmt(kept * 100, 0)} %{!light && <span class="muted small"> ({t('topo.target', { p: fmt(props.target * 100, 0) })})</span>}</td></tr>
@@ -59,7 +62,7 @@ export function TopoResultPanel(props: {
             {light && d.sfModel !== undefined && (
               <tr><td>{t('topo.sfModel')} <Info text={t('topo.sfModelHelp')} /></td><td>{fmt(d.sfModel, 2)}</td></tr>
             )}
-            <tr><td>{t('topo.mass')}</td><td>{fmt(d.massG, d.massG < 10 ? 1 : 0)} g → {fmt(massKept, massKept < 10 ? 1 : 0)} g</td></tr>
+            <tr><td>{t(spaceLarger ? 'topo.massSpace' : 'topo.mass')}</td><td>{fmt(massFull, massFull < 10 ? 1 : 0)} g → {fmt(massKept, massKept < 10 ? 1 : 0)} g</td></tr>
             <tr><td>{t('topo.stiffness')} <Info text={t('topo.stiffnessHelp')} /></td><td>{fmt(stiff * 100, 0)} %</td></tr>
             <tr><td>{t('topo.efficiency')} <Info text={t('topo.efficiencyHelp')} /></td><td>{fmt(perMat, 2)} ×</td></tr>
             <tr><td>{t('topo.iterations')}</td><td>{d.iterations} {d.converged ? t('topo.converged') : t('topo.notConverged')}</td></tr>

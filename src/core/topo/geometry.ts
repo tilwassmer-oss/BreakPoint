@@ -208,10 +208,14 @@ export type ExactStatus = 'exact' | 'noOriginal' | 'failed';
 
 /**
  * The final design mesh: ((Iso − Keep) ∪ (Original ∩ Keep)) − Keep-free; only the iso part is simplified (h/4).
+ * With `opt.wholeOriginal` (design from nothing: the original is the connectors, kept as a whole) the original is
+ * added completely: (Iso − Voids − Keep) ∪ Original, so bores and faces of the connectors are exact; `opt.voids`
+ * (the keep-free voxels) removes the iso surface's bulge into them (it passes half a voxel beyond the solid cells).
  * Falls back to the iso surface (status ≠ 'exact') when the original is not a closed solid or a Boolean fails.
  */
 export function exactDesign(M: ManifoldToplevel, iso: Surface, original: { positions: ArrayLike<number>; indices: ArrayLike<number> } | null,
-  keep: Surface | null, avoid: { shapes: AvoidShape[]; bodies: { positions: ArrayLike<number>; indices: ArrayLike<number> }[] }, h: number):
+  keep: Surface | null, avoid: { shapes: AvoidShape[]; bodies: { positions: ArrayLike<number>; indices: ArrayLike<number> }[] }, h: number,
+  opt: { wholeOriginal?: boolean; voids?: Surface | null } = {}):
   { surface: Surface; status: ExactStatus } {
   const isoM = toManifold(M, iso);
   if (!isoM) return { surface: iso, status: 'failed' };
@@ -222,7 +226,16 @@ export function exactDesign(M: ManifoldToplevel, iso: Surface, original: { posit
     let res = isoM.simplify(h / 4);
     gc.push(res);
     let status: ExactStatus = 'exact';
-    if (keep && keep.indices.length) {
+    if (opt.voids && opt.voids.indices.length) {
+      const vm = toManifold(M, opt.voids);
+      if (vm) { gc.push(vm); res = res.subtract(vm); gc.push(res); }
+    }
+    if (opt.wholeOriginal) {
+      const orig = original ? toManifold(M, original) : null;
+      const keepM = keep && keep.indices.length ? toManifold(M, keep) : null;
+      if (keepM) { gc.push(keepM); res = res.subtract(keepM); gc.push(res); }
+      if (orig) { gc.push(orig); res = res.add(orig); gc.push(res); } else status = 'noOriginal';
+    } else if (keep && keep.indices.length) {
       const keepM = toManifold(M, keep);
       const orig = original ? toManifold(M, original) : null;
       if (keepM) gc.push(keepM);

@@ -14,6 +14,7 @@ import type { BedKey, SupportType } from '../core/supports';
 import type { PublicResult } from '../worker/analysis.worker';
 import { migrateTopoSetup, type TopoSetup } from '../core/topo/setup';
 import type { TopologyResult } from '../core/analysis';
+import { migrateConnectors, type Connector } from '../core/gen/connectors';
 import { migrateVariantParams, type GenParams, type VariantParams } from '../core/gen/variants';
 
 /**
@@ -22,6 +23,8 @@ import { migrateVariantParams, type GenParams, type VariantParams } from '../cor
  * 4: three programs: `topoSetup` (was `designSetup`) and `gen: { params, variants }` (was `study`); the proposals
  *    carry their shape variation (seed, weights, symmetry, space, similarity, start, resolution step, overhang).
  *    Files of version ≤ 3 are migrated on opening.
+ *    Later additions to version 4 (optional, ignored by older readers): `gen.connectors` (design from nothing),
+ *    box bounds of the design space, `keep.part`, `avoid.clear`.
  */
 export const PROJECT_VERSION = 4;
 export const PROJECT_EXT = '.breakpoint';
@@ -65,7 +68,7 @@ export interface ProjectData {
    * with the automatic keep zone) */
   topoSetup?: TopoSetup;
   /** generative design: its parameters and proposals (version 3: `study`, only the proposals) */
-  gen?: { params?: GenParams; variants: ProjectVariant[] };
+  gen?: { params?: GenParams; variants: ProjectVariant[]; /** design from nothing: its connectors (the model is their union) */ connectors?: Connector[] };
   result: PublicResult | null;
 }
 
@@ -113,7 +116,9 @@ export function migrateGen(raw: unknown): ProjectData['gen'] {
   const g = raw as Record<string, unknown> | undefined;
   const variants = migrateStudy(g?.variants);
   const params = migrateGenParams(g?.params);
-  return variants || params ? { ...(params ? { params } : {}), variants: variants ?? [] } : undefined;
+  const connectors = migrateConnectors(g?.connectors);
+  return variants || params || connectors.length
+    ? { ...(params ? { params } : {}), variants: variants ?? [], ...(connectors.length ? { connectors } : {}) } : undefined;
 }
 
 /** checks a study read from a file; unusable variants are left out, unusable densities dropped */

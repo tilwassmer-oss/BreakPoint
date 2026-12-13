@@ -2,7 +2,7 @@
 import { AnalysisError, runAnalysis, runTopology, type AnalysisInput, type AnalysisResult, type RunProgressInfo, type TopologyResult } from '../core/analysis';
 import { voxelSurface, type TopoOptions } from '../core/topo/optimize';
 import { exactDesign } from '../core/topo/geometry';
-import { TAG_KEEP } from '../core/topo/pipeline';
+import { TAG_KEEP, TAG_VOID } from '../core/topo/pipeline';
 import { loadManifold } from './manifold';
 import { createPool, ParallelError } from './pool';
 
@@ -75,7 +75,10 @@ ctx.onmessage = async (ev: MessageEvent<WorkerIn>) => {
         const keepMask = Float32Array.from(topo.tags, (t) => (t === TAG_KEEP ? 1 : 0));
         const keep = keepMask.some((v) => v > 0) ? voxelSurface(topo.grid, topo.elCell, keepMask, 0.5, 0) : null;
         const av = msg.topo.setup?.avoid ?? { shapes: [], bodies: [] };
-        const ex = exactDesign(M, topo.surface, msg.input.mesh, keep, { shapes: av.shapes, bodies: av.bodies.map((b) => b.mesh) }, topo.grid.h);
+        const whole = !!msg.topo.setup?.keep.part;
+        const voids = whole ? voxelSurface(topo.grid, topo.elCell, Float32Array.from(topo.tags, (t) => (t === TAG_VOID ? 1 : 0)), 0.5, 0) : null;
+        const ex = exactDesign(M, topo.surface, msg.input.mesh, keep, { shapes: av.shapes, bodies: av.bodies.map((b) => b.mesh) }, topo.grid.h,
+          { wholeOriginal: whole, voids });
         topo = { ...topo, surface: ex.surface, geometry: ex.status };
       } catch (e) {
         console.warn('design mesh Boolean failed, iso surface kept:', (e as Error).message);

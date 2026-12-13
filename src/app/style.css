@@ -1000,3 +1000,18 @@ html.dark .start-card.sc-gen { --c: #f28dbd; --cs: #2c1c24; background: linear-g
 /* phase 4: overhang filter */
 .gd-overhang-dir { display: flex; margin: 6px 0 4px; }
 .gd-overhang-dir button { flex: 1; padding-left: 0; padding-right: 0; }
+
+/* ---- generative design from nothing: start and connectors ---- */
+.scratch-start { display: flex; flex-direction: column; gap: 6px; margin: 4px 0 10px; }
+.scratch-start .scratch-or { margin-top: 6px; }
+.conn-editor { display: flex; flex-direction: column; gap: 8px; }
+.conn-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.conn-list li { border: 1px solid var(--input-line); border-radius: 8px; padding: 6px 8px; display: flex; flex-direction: column; gap: 4px; }
+.conn-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(78px, 1fr)); gap: 6px; }
+.conn-num { display: flex; flex-direction: column; font-size: 0.8em; color: var(--muted); gap: 2px; }
+.conn-num input, .conn-num select { width: 100%; box-sizing: border-box; }
+.gd-box { display: flex; flex-direction: column; gap: 6px; }
+.gd-bounds { border-collapse: collapse; font-size: 0.88em; }
+.gd-bounds th { font-weight: 500; color: var(--muted); padding: 2px 4px; text-align: left; }
+.gd-bounds td { padding: 2px 3px; }
+.gd-bounds input { width: 78px; }

@@ -6,17 +6,24 @@ every proposal is one run of the topology optimisation (`src/core/topo/`, method
 are made and how they are compared.
 
 - Core: `src/core/gen/variants.ts` (parameter lists, sampling, Essential values, Pareto front, time model, quantised
-  densities), `src/core/gen/cluster.ts` (IoU, shape groups), `src/core/topo/start.ts` (start fields, overlap).
-- UI: `src/app/GenSetup.tsx` (Advanced lists), `src/app/GenGallery.tsx` (scatter, cards), the gen panel in
-  `src/app/App.tsx`.
+  densities), `src/core/gen/cluster.ts` (IoU, shape groups), `src/core/topo/start.ts` (start fields, overlap),
+  `src/core/gen/connectors.ts` (design from nothing: connector meshes).
+- UI: `src/app/GenSetup.tsx` (Advanced lists), `src/app/GenGallery.tsx` (scatter, cards),
+  `src/app/ConnectorEditor.tsx` (connectors), the gen panel in `src/app/App.tsx`.
 
 ## 1. The three programs
 
 | Program | Colours (Essential / Advanced) | Steps |
 |---|---|---|
 | Festigkeit prüfen | teal `#0d9488` / blue `#2563eb` | Model · Material · Supports · Loads · Compute |
-| Topologieoptimierung | gold `#a16207` (text/buttons; `#ca8a04` on cards) / rust `#c2410c` | … · Zones · Goal & compute → one shape |
-| Generatives Design | pink `#db2777` / lilac `#9333ea` | … · Zones · Goal & limits · Variation & compute → gallery |
+| Topologieoptimierung | gold `#a16207` (text/buttons; `#ca8a04` on cards) / rust `#c2410c` | Model · … · Zones · Goal & compute → one shape |
+| Generatives Design | pink `#db2777` / lilac `#9333ea` | Connections (or model) · … · Design space & zones · Goal & limits · Variation & compute → gallery |
+
+**Which program adds material.** The topology optimisation only removes material: its design space is the
+imported part, nothing else (the space choice is not shown there, and `topoJob` forces `space: part` even if a
+set-up from the generative design is still loaded). The generative design creates material: from nothing (§2a) or in
+a design space around a part (a box with a margin or own bounds, or an imported body). A project whose set-up has a
+larger design space, or that holds connectors, opens in "Generatives Design".
 
 - The part, supports, loads and the design set-up are shared; switching programs keeps them.
 - The address selects a program: `?app=check`, `?app=topo`, `?app=gen`. The older `?app=gd` opens the topology
@@ -48,6 +55,68 @@ Essential switches "Erst grob, dann fein" off by default; it can be ticked like 
 **Limits shown in the UI.** Coarse resolution, isotropic material, no manufacturing rules other than the optional
 overhang filter (and that one only on the voxel grid). Every proposal is checked, and the gallery shows the checked
 numbers.
+
+## 2a. Design from nothing (connectors)
+
+The generative design does not need a starting part. Step 1 offers "Neu von Null beginnen": the user places only the
+**connections** – where the new part meets its surroundings – and then sets supports, loads and keep-out zones as
+usual. The shape between them is created by the optimisation.
+
+**Connectors** (`gen/connectors.ts`, `ConnectorEditor.tsx`):
+
+| Kind | Parameters | Mesh |
+|---|---|---|
+| Bolt eye (`eye`) | centre, axis (X / Y / Z), outer Ø, bore Ø (0 = solid boss), length | tube or cylinder, 48 segments |
+| Mounting pad (`pad`) | centre, size X / Y / Z | box |
+| Imported (`mesh`) | file (STL, STEP, OBJ, 3MF), offset | as imported |
+
+The model is the union of the connector meshes (they must not overlap: the voxeliser counts surface crossings; the
+editor warns about overlapping bounding boxes). Every change rebuilds the model; supports and loads belong to the old
+faces and are removed after a question. The connectors are stored in the project (`gen.connectors`) and come back as
+editable connectors.
+
+**Set-up from nothing** (`scratchSetup` in `App.tsx`, all of it can be changed in step 5):
+
+| Setting | Value | Effect |
+|---|---|---|
+| Design space | box around the connectors + 15 mm, or own bounds (min / max per axis), or an imported body | where material may grow |
+| `keep.part` | on (shown as "Die Anschlüsse bleiben vollständig erhalten") | every element inside a connector is solid |
+| `avoid.clear` | 10 mm ("Vor Halterungen und Lasten frei halten") | free space in front of support and load faces |
+
+**Free space in front of supports and loads** (`computeTags`, `setup.ts`). From points on every support and load
+triangle (spacing h/2) the grid is walked outward along the face normal, up to the depth or until the walk enters
+the part again; the elements passed are keep-free. A bore is therefore cleared from all sides up to its axis (the
+walks stop at the opposite wall), a mounting face gets a free slab in front of it. A support or load face that is a
+bore (`cylinderFit`, normals towards the axis) is in addition kept free along its whole axis through the design
+space, so the bolt can go in from both ends (found in the browser run: material had grown over the end of the load
+eye). Without the free space the optimisation fills bores: it is the stiffest thing to do, but no bolt fits any more.
+
+**Exact connectors in the result** (`exactDesign(…, { wholeOriginal, voids })`). The final mesh is
+(Iso − Voids − Keep) ∪ Connectors: the connectors are added whole (bores and faces exact), and the keep-free voxels are
+cut from the iso surface, which otherwise bulges half a voxel into them. The supports and loads are carried over with
+a tolerance of 0.05 h instead of h (`transferDesign`): with exact connector faces a wide tolerance would also pick up
+new material next to an eye, and the pin support would no longer see a cylinder.
+
+**Result figures.** With a design space larger than the part, share and stiffness refer to the completely filled
+design space ("Mit 25 % des Bauraums erreicht die Form etwa 46 % der Steifigkeit des voll gefüllten Bauraums"; mass
+"Bauraum voll → Form").
+
+**Measured** (`tests/genscratch.test.ts`, bracket of three eyes Ø16/Ø8 × 10 mm, pins in two, 10 kg bearing load in
+the third, box 84 × 10 × 56 mm, 25 % material, PLA):
+
+| Check | Result |
+|---|---|
+| Connector volume vs analytic (eye, boss, pad; rotated) | within 0.4 % (48-gon: 0.29 % less area) |
+| Elements in the three bores keep-free and empty | 280 of 280 (h = 1.5 mm) |
+| Connector material kept | 99 % of π(8² − 4²)·10·3 |
+| Load path from the wall eyes to the load eye (ρ > 0.5) | connected |
+| Volume | 25.0 % (target 25 %) |
+| Bores with a design space longer than the eyes (y ± 15 mm, h = 2 mm) | 180 of 180 elements on the bore axes free, 120 of them beyond the eyes |
+| Without free space | 252 bore elements filled, compliance 15.6 instead of 13.6 (the filled bores do not even help) |
+| Exact result, carried-over bores (h = 2 mm) | area ratio 1.000 for all three, cylinder radius 4 ± 0.05 |
+| Normal analysis of the result (5 kg) | SF 8.46, mass 14.1 g vs 14.5 g predicted by the optimisation |
+
+The browser run (`e2e/genscratch.mjs`) is in §9.
 
 ## 3. Diversity (phase 2)
 
@@ -203,6 +272,7 @@ coarsest level, refreshed every iteration, is below 1 %.
 | 2 | Diversity: start fields, sampling, similarity penalty, IoU groups, project v4, bracket test | done |
 | 3 | Explore: filters, compare, "Von hier weiter", coarse-then-fine with a time estimate | done |
 | 4 | Overhang filter (Langelaar 2016) | done |
+| 5 | Design from nothing: connectors, box design space, free space in front of supports and loads; topology only removes | done |
 
 Not planned for now: neural generative models and GPU computation (WebGPU).
 
@@ -230,6 +300,17 @@ Not planned for now: neural generative models and GPU computation (WebGPU).
 | — | Galerkin coarse levels, looser tolerance at β = 16, plateau stop (mode A) | Speed (§6); the user asked to be told if run time is the bottleneck. |
 | — | Mode B returns the lightest iterate that held the stress limit | Mode B swings around the limit at β = 8; the last iterate was a matter of luck (SF 1.17–2.0 depending on solver tolerance). |
 
+**Phase 5 (design from nothing)**
+
+| Plan | Implemented | Reason |
+|---|---|---|
+| Connectors: primitives and import | Bolt eye / boss (tube), mounting pad (box, axis-aligned), imported mesh with an offset | Rotated pads and a 3D gizmo for connectors are not built yet; numbers per axis are exact and enough for bolt patterns. |
+| Design space "automatic + adjustable" | Box around the connectors + 15 mm, own bounds per axis, or an imported body | As asked. |
+| Bores stay free | Generic: free space in front of every support and load face (walk along the normal) | Works for primitives and imported connectors alike, without recognising holes. |
+| Topology only removes material | Space choice hidden in the topology optimisation, `space: part` forced there; extended set-ups open in the generative design | As asked. |
+| Overlapping connectors | Warning only | A Boolean union would need manifold-3d before every voxelisation. |
+| Project format | Version 4 with optional `gen.connectors`, box bounds, `keep.part`, `avoid.clear` | Additive; older readers ignore the fields. |
+
 ## 9. Tests
 
 | Test | Covers |
@@ -238,6 +319,7 @@ Not planned for now: neural generative models and GPU computation (WebGPU).
 | `tests/genstart.test.ts` | mulberry32, noise volume and seeds, `matchVolume`, resampling, field start, overlap gradient through the chain (finite differences), similarity on a beam, IoU and clustering, common grid, Latin hypercube, diversity sampling. |
 | `tests/topooverhang.test.ts` | Overhang filter forward, finite differences for 3 directions and through the whole chain, cantilever. |
 | `tests/project.test.ts` | Project v4 round trip with all generative parameters; migration of v3 files. |
+| `tests/genscratch.test.ts` | Connector meshes (closed, analytic volume), overlap, migration; bracket from nothing: bores free, connectors kept, connected, volume; without free space the bores fill; exact result, carry-over and normal analysis (SF). |
 | `e2e/apps.mjs` | Three start cards, steps and colours per program, Essential count / Advanced lists, bridges, `?app=gd`. |
 | `e2e/gen.mjs` | Advanced study of two variants, gallery, open a proposal and back, project round trip opened from the check. |
 | `e2e/genexplore.mjs` | Diversity 3 with coarse-then-fine and overhang filter, groups, filters, compare, "Von hier weiter", overhang row, project v4 round trip. |

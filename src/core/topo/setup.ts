@@ -3,7 +3,7 @@
  * symmetry and load-case weights. Turns the set-up into element tags on the analysis grid and into mirror groups.
  * The set-up is plain data (stored in the project file, block `designSetup`).
  */
-import { boxMesh, meshBBox, type TriMesh, type Vec3 } from '../mesh';
+import { boxMesh, cylinderFit, meshBBox, type TriMesh, type Vec3 } from '../mesh';
 import { cellFractions, type VoxelGrid } from '../voxelize';
 import { TAG_DESIGN, TAG_KEEP, TAG_VOID } from './pipeline';
 
@@ -199,6 +199,8 @@ export interface TagInput {
   part: TriMesh;
   /** triangles of the part under supports and loads (for the free space in front of them) */
   bcTris?: ArrayLike<number>;
+  /** the same per support and load (a bore among them is kept free along its whole axis) */
+  bcRegions?: number[][];
 }
 
 export interface TagResult {
@@ -298,6 +300,33 @@ export function computeTags(inp: TagInput, s: TopoSetup): TagResult {
           const e = cellEl[c];
           if (e >= 0) cleared[e] = 1;
         }
+      }
+    }
+    // bores (a concave cylindrical support or load face): free along the whole axis, so the bolt can go through
+    for (const reg of inp.bcRegions ?? []) {
+      const fit = reg.length >= 6 ? cylinderFit(part, reg) : null;
+      if (!fit) continue;
+      const { axis: ax, center: c0, radius: R } = fit;
+      // concave: the face normals point towards the axis
+      let inward = 0;
+      for (const t of reg) {
+        const q = [0, 1, 2].map((d) => (P2[I2[t * 3] * 3 + d] + P2[I2[t * 3 + 1] * 3 + d] + P2[I2[t * 3 + 2] * 3 + d]) / 3);
+        const A = [0, 1, 2].map((d) => P2[I2[t * 3] * 3 + d]), B = [0, 1, 2].map((d) => P2[I2[t * 3 + 1] * 3 + d]), C = [0, 1, 2].map((d) => P2[I2[t * 3 + 2] * 3 + d]);
+        const u = [B[0] - A[0], B[1] - A[1], B[2] - A[2]], v = [C[0] - A[0], C[1] - A[1], C[2] - A[2]];
+        const nn = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+        const r = [q[0] - c0[0], q[1] - c0[1], q[2] - c0[2]];
+        const along = r[0] * ax[0] + r[1] * ax[1] + r[2] * ax[2];
+        inward += -(nn[0] * (r[0] - along * ax[0]) + nn[1] * (r[1] - along * ax[1]) + nn[2] * (r[2] - along * ax[2]));
+      }
+      if (!(inward > 0)) continue;
+      for (let e = 0; e < n; e++) {
+        const c = elCell[e];
+        if (partOcc[c]) continue;
+        const p = centre(c);
+        const r = [p[0] - c0[0], p[1] - c0[1], p[2] - c0[2]];
+        const along = r[0] * ax[0] + r[1] * ax[1] + r[2] * ax[2];
+        const d2 = (r[0] - along * ax[0]) ** 2 + (r[1] - along * ax[1]) ** 2 + (r[2] - along * ax[2]) ** 2;
+        if (d2 <= R * R) cleared[e] = 1;
       }
     }
     for (let e = 0; e < n; e++) if (cleared[e]) tags[e] = TAG_VOID;

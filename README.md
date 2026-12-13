@@ -150,10 +150,15 @@ das ältere `?app=gd` öffnet die Topologieoptimierung). Alle sind gleich aufgeb
 3 Halterungen, 4 Lasten – und behalten das geladene Teil, wenn du über den Programm-Knopf oben links wechselst.
 
 - **Festigkeit prüfen** (Petrol/Blau): 5 Berechnen → Ergebnis mit Spannungen, Verformung, Sicherheit.
-- **Topologieoptimierung** (Essential Gold, Advanced Rost): 5 Erhalten & Freihalten (Advanced: Bauraum &
-  Zonen), 6 Ziel & Berechnen (möglichst steif / möglichst leicht; Advanced zusätzlich Auflösung, Stegdicke,
+- **Topologieoptimierung** (Essential Gold, Advanced Rost) – entfernt nur Material, der Bauraum ist das Teil:
+  5 Erhalten & Freihalten, 6 Ziel & Berechnen (möglichst steif / möglichst leicht; Advanced zusätzlich Auflösung, Stegdicke,
   Symmetrie, Lastfall-Gewichte) → eine optimierte Form. Methode: `docs/topology-optimization.md`.
-- **Generatives Design** (Essential Rosa, Advanced Lila): 5 Zonen, 6 Ziel & Grenzen, 7 Variation & Berechnen
+- **Generatives Design** (Essential Rosa, Advanced Lila) – erzeugt neue Formen, **auch ganz ohne Ausgangsteil**:
+  „Neu von Null beginnen“ legt nur **Anschlüsse** fest (Schraubenaugen/Zapfen, Auflageplatten, importierte
+  Anschlussstücke; Position und Maße per Zahl), Halterungen und Lasten kommen auf deren Flächen. Bauraum:
+  automatisch Box um die Anschlüsse + 15 mm oder eigene Grenzen oder ein importierter Körper; die Anschlüsse
+  bleiben voll, vor Halterungs- und Lastflächen bleibt ein Freiraum (Bohrungen wachsen nicht zu). Alternativ
+  ein vorhandenes Teil als Bauraum. 5 Bauraum & Zonen, 6 Ziel & Grenzen, 7 Variation & Berechnen
   → Galerie mehrerer Vorschläge mit nachgerechneter Masse und Sicherheit. Essential: 3–6 Vorschläge, der
   Materialanteil (15–50 %) bzw. das Sicherheitsziel (1,5–3) wird gleichmäßig verteilt; Advanced: eigene
   Wertelisten, zweite Stegdicke, mehrere Materialien, **Vielfalt** (1–4 Vorschläge je Wert mit eigenem
@@ -222,6 +227,7 @@ node e2e/apps.mjs http://localhost:4173/ /tmp       # drei Programme, Farben, Br
 node e2e/topo.mjs http://localhost:4173/ /tmp       # Topologieoptimierung + Nachrechnen (einige Minuten)
 node e2e/gen.mjs http://localhost:4173/ /tmp        # Generatives Design, Galerie, Projekt (ca. 10 min)
 node e2e/genexplore.mjs http://localhost:4173/ /tmp # Vielfalt, Gruppen, Filter, Vergleich, Von hier weiter, Überhang, Projekt v4
+node e2e/genscratch.mjs http://localhost:4173/ /tmp # Generatives Design von Null: Anschlüsse, Bauraum-Box, Studie, Projekt; Topo ohne Bauraum
 ```
 
 Deployment: GitHub Actions (`.github/workflows/ci.yml`) testet jeden Push und veröffentlicht den

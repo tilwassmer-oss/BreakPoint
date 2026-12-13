@@ -3,7 +3,7 @@
  * and smallest member thickness, symmetry and load-case weights – part 'extra'. Essential shows the basic choices,
  * Advanced all of them. The data lives in App (TopoSetup, gd/setup.ts).
  */
-import type { BBox } from '../core/mesh';
+import type { BBox, Vec3 } from '../core/mesh';
 import type { AvoidShape, TopoSetup } from '../core/topo/setup';
 import { fmt, t } from '../i18n';
 import { Info } from './Info';
@@ -31,6 +31,10 @@ export interface TopoSetupProps {
   advanced: boolean;
   /** build direction of the part when it is printed (nearest axis), for the overhang filter's default */
   printDir?: { axis: 0 | 1 | 2; up: 1 | -1 } | null;
+  /** the topology optimisation only removes material (no design space beyond the part); the generative design may add */
+  program?: 'topo' | 'gen';
+  /** generative design from nothing: the "part" is the connectors */
+  scratch?: boolean;
 }
 
 const num = (v: string, def: number) => {
@@ -121,29 +125,26 @@ export function TopoSetupPanel(p: TopoSetupProps) {
       </div>
     ) : (
     <div class="gd-setup-part">
-      {p.advanced && <div class="gd-group">
-        <label class="gd-label" for="gd-space">{t('topo.setup.space')}</label>
+      {p.program === 'gen' && <div class="gd-group gd-space">
+        <label class="gd-label" for="gd-space">{t('topo.setup.space')} <Info text={t(p.scratch ? 'topo.setup.spaceScratchHelp' : 'topo.setup.spaceHelp')} /></label>
         <select id="gd-space" disabled={p.disabled} value={s.space.kind} onChange={(e) => {
           const k = (e.target as HTMLSelectElement).value;
           if (k === 'part') set({ space: { kind: 'part' } });
+          else if (k === 'box' && s.space.kind === 'box') return;
           else if (k === 'box') set({ space: { kind: 'box', offset: Math.max(1, Math.round(size * 0.1)) } });
           else p.onImport('space');
         }}>
-          <option value="part">{t('topo.setup.spacePart')}</option>
+          {!p.scratch && <option value="part">{t('topo.setup.spacePart')}</option>}
           <option value="box">{t('topo.setup.spaceBox')}</option>
           <option value="body">{s.space.kind === 'body' ? t('topo.setup.spaceBodyNamed', { name: s.space.name }) : t('topo.setup.spaceBody')}</option>
         </select>
-        {s.space.kind === 'box' && (
-          <label class="gd-inline">{t('topo.setup.offset')}
-            <input type="number" min={0} step={1} value={s.space.offset} disabled={p.disabled}
-              onChange={(e) => set({ space: { kind: 'box', offset: Math.max(0, num((e.target as HTMLInputElement).value, 5)) } })} /> mm
-          </label>
-        )}
-        {s.space.kind !== 'part' && <small class="muted">{t('topo.setup.spaceNote')}</small>}
+        {s.space.kind === 'box' && <BoxBounds space={s.space} bbox={p.bbox} disabled={p.disabled} onChange={(space) => set({ space })} />}
+        {s.space.kind !== 'part' && !p.scratch && <small class="muted">{t('topo.setup.spaceNote')}</small>}
       </div>}
 
       <div class="gd-group gd-keep">
         <span class="gd-label"><i class="gd-dot keep" />{t('topo.setup.keep')} <Info text={t('topo.setup.keepHelp')} /></span>
+        {p.scratch && <small class="muted" data-gd-keep-conn>{t('topo.setup.keepConnectors')}</small>}
         <label class="check">
           <input type="checkbox" checked={s.keep.auto} disabled={p.disabled} onChange={(e) => set({ keep: { ...s.keep, auto: (e.target as HTMLInputElement).checked } })} />
           {t('topo.setup.keepAuto')}
@@ -204,6 +205,21 @@ export function TopoSetupPanel(p: TopoSetupProps) {
             ))}
           </ul>
         )}
+        {p.program === 'gen' && (
+          <>
+            <label class="check">
+              <input type="checkbox" checked={!!s.avoid.clear} disabled={p.disabled} data-gd-clear
+                onChange={(e) => set({ avoid: { ...s.avoid, clear: (e.target as HTMLInputElement).checked ? 10 : null } })} />
+              {t('topo.setup.clearance')} <Info text={t('topo.setup.clearanceHelp')} />
+            </label>
+            {!!s.avoid.clear && (
+              <label class="gd-inline gd-sub">{t('topo.setup.clearanceDepth')}
+                <input type="number" min={0.5} step={1} value={s.avoid.clear} disabled={p.disabled} data-gd-clear-depth
+                  onChange={(e) => set({ avoid: { ...s.avoid, clear: Math.max(0.5, num((e.target as HTMLInputElement).value, 10)) } })} /> mm
+              </label>
+            )}
+          </>
+        )}
         {p.selected >= 0 && p.selected < s.avoid.shapes.length && (
           <div class="seg gd-gizmo" role="group" aria-label={t('topo.setup.gizmo')}>
             {(['translate', 'rotate', 'scale'] as Gizmo[]).map((g) => (
@@ -215,5 +231,55 @@ export function TopoSetupPanel(p: TopoSetupProps) {
 
     </div>
     )
+  );
+}
+
+type BoxSpace = { kind: 'box'; offset: number; min?: Vec3; max?: Vec3 };
+
+/** the design-space box: automatic (the part's or connectors' bounding box plus a margin) or explicit bounds */
+function BoxBounds(p: { space: BoxSpace; bbox: BBox | null; disabled: boolean; onChange: (s: BoxSpace) => void }) {
+  const { space, bbox } = p;
+  const auto = !space.min || !space.max;
+  const lo: Vec3 = space.min ?? (bbox ? ([0, 1, 2].map((d) => bbox.min[d] - space.offset) as Vec3) : [0, 0, 0]);
+  const hi: Vec3 = space.max ?? (bbox ? ([0, 1, 2].map((d) => bbox.max[d] + space.offset) as Vec3) : [0, 0, 0]);
+  const r1 = (v: number) => Math.round(v * 10) / 10;
+  return (
+    <div class="gd-box">
+      <div class="seg" role="group" aria-label={t('topo.setup.space')}>
+        <button class={auto ? 'on' : ''} aria-pressed={auto} disabled={p.disabled} data-box-auto
+          onClick={() => p.onChange({ kind: 'box', offset: space.offset })}>{t('topo.setup.boxAuto')}</button>
+        <button class={!auto ? 'on' : ''} aria-pressed={!auto} disabled={p.disabled || !bbox} data-box-custom
+          onClick={() => p.onChange({ ...space, min: lo.map(r1) as Vec3, max: hi.map(r1) as Vec3 })}>{t('topo.setup.boxCustom')}</button>
+      </div>
+      {auto ? (
+        <label class="gd-inline">{t('topo.setup.offset')}
+          <input type="number" min={0} step={1} value={space.offset} disabled={p.disabled} data-box-offset
+            onChange={(e) => p.onChange({ kind: 'box', offset: Math.max(0, num((e.target as HTMLInputElement).value, 5)) })} /> mm
+        </label>
+      ) : (
+        <table class="gd-bounds">
+          <thead><tr><th /><th>{t('topo.setup.boxMin')}</th><th>{t('topo.setup.boxMax')}</th></tr></thead>
+          <tbody>
+            {['X', 'Y', 'Z'].map((a, d) => (
+              <tr key={a}>
+                <th>{a}</th>
+                {([0, 1] as const).map((side) => (
+                  <td key={side}>
+                    <input type="number" step={1} value={r1(side ? hi[d] : lo[d])} disabled={p.disabled} data-box-bound={`${a}${side ? 'max' : 'min'}`}
+                      onChange={(e) => {
+                        const v = num((e.target as HTMLInputElement).value, side ? hi[d] : lo[d]);
+                        const nlo = lo.slice() as Vec3, nhi = hi.slice() as Vec3;
+                        if (side) nhi[d] = Math.max(v, nlo[d] + 1); else nlo[d] = Math.min(v, nhi[d] - 1);
+                        p.onChange({ ...space, min: nlo, max: nhi });
+                      }} />
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      {bbox && <small class="muted" data-box-size>{t('topo.setup.boxSize', { x: fmt(hi[0] - lo[0], 0), y: fmt(hi[1] - lo[1], 0), z: fmt(hi[2] - lo[2], 0) })}</small>}
+    </div>
   );
 }

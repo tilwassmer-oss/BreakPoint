@@ -16,12 +16,18 @@ analysis, which does include the print direction, layer adhesion and (optionally
 - Element tags (`Uint8Array`, `topo/pipeline.ts`): `0` outside, `1` design, `2` keep (solid), `3` keep free (void).
   Only tag 1 is optimised. Tags 2 and 3 are set to 1 and 0 after the projection, and their sensitivities are
   dropped. Tag 3 wins over tag 2.
-- Design space (`topo/setup.ts`): the part (default), the bounding box plus an offset, or an imported body.
+- Design space (`topo/setup.ts`): the part (default; the only choice of the program "Topologieoptimierung", which
+  only removes material), or – in the generative design – a box (bounding box plus an offset, or explicit bounds),
+  or an imported body. A generative design from nothing has only connectors as its "part"
+  (`docs/generative-design.md` §2a).
 - Keep zones:
   - automatic, around supports and loads, with a thickness in mm;
   - picked faces, with a thickness;
-  - optionally the whole original surface.
-- Keep-free zones: boxes and cylinders (TransformControls) or imported bodies.
+  - optionally the whole original surface;
+  - optionally the whole original part (`keep.part`, design from nothing: the connectors).
+- Keep-free zones: boxes and cylinders (TransformControls) or imported bodies; optionally free space in front of
+  every support and load face (`avoid.clear`, mm: walks along the face normal until the depth or until it enters the
+  part again – bores are cleared up to their axis).
 
 ## 2. Material model
 

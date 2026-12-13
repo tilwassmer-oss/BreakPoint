@@ -4,10 +4,14 @@
  */
 import { appendFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { runTopology } from '../src/core/analysis';
+import Module from 'manifold-3d';
+import { runAnalysis, runTopology } from '../src/core/analysis';
+import { exactDesign } from '../src/core/topo/geometry';
+import { voxelSurface } from '../src/core/topo/optimize';
+import { transferRegion } from '../src/core/transfer';
 import { connectorMesh, connectorsModel, connectorVolume, migrateConnectors, overlappingConnectors, type Connector } from '../src/core/gen/connectors';
 import { DEFAULT_MATERIALS } from '../src/core/materials';
-import { checkMesh, meshVolume, type TriMesh, type Vec3 } from '../src/core/mesh';
+import { checkMesh, cylinderFit, meshVolume, refineMesh, trianglesArea, type TriMesh, type Vec3 } from '../src/core/mesh';
 import { TAG_KEEP, TAG_VOID } from '../src/core/topo/pipeline';
 import { defaultTopoSetup, migrateTopoSetup, type TopoSetup } from '../src/core/topo/setup';
 
@@ -128,6 +132,24 @@ describe('design from nothing: bracket of three bolt eyes', () => {
     if (LOG) appendFileSync(LOG, `clear10: C=${r.compliance.toFixed(4)} it=${r.iterations} vol=${r.volume.toFixed(3)} keep=${(keep * h ** 3 / eyeVol).toFixed(3)} bore=${boreVoid}/${inBore} massG=${r.massG.toFixed(1)} domainG=${r.domainMassG.toFixed(1)} el=${r.elCell.length} s=${r.seconds.toFixed(1)}\n`);
   }, 300_000);
 
+  it('keeps the bores free along their whole axis (space longer than the eyes)', () => {
+    const st = scratchSetup(10);
+    st.space = { kind: 'box', offset: 0, min: [-12, -15, -28], max: [72, 15, 28] };
+    const r = runTopology({ ...inp, voxelSize: 2 }, { volume: 0.25, maxIter: 30, setup: st }, () => {});
+    const { nx, ny, h, origin } = r.grid;
+    let onAxis = 0, outside = 0, free = 0;
+    r.elCell.forEach((c, e) => {
+      const p = [origin[0] + ((c % nx) + 0.5) * h, origin[1] + ((Math.floor(c / nx) % ny) + 0.5) * h, origin[2] + (Math.floor(c / (nx * ny)) + 0.5) * h];
+      if (!BORES.some(([cx, cz]) => Math.hypot(p[0] - cx, p[2] - cz) < 4 - h * 0.75)) return;
+      onAxis++;
+      if (Math.abs(p[1]) > 5) outside++;
+      if (r.tags[e] === TAG_VOID && r.rho[e] === 0) free++;
+    });
+    expect(outside).toBeGreaterThan(100);
+    expect(free).toBe(onAxis);
+    if (LOG) appendFileSync(LOG, `axis: free=${free}/${onAxis} beyondEyes=${outside}\n`);
+  }, 300_000);
+
   it('without the free space, material grows into the bores', () => {
     const r = run(null);
     const { nx, ny, h, origin } = r.grid;
@@ -139,4 +161,42 @@ describe('design from nothing: bracket of three bolt eyes', () => {
     expect(filled).toBeGreaterThan(10);
     if (LOG) appendFileSync(LOG, `clearNone: C=${r.compliance.toFixed(4)} it=${r.iterations} boreFilled=${filled} s=${r.seconds.toFixed(1)}\n`);
   }, 300_000);
+});
+
+describe('design from nothing: the shape checked like any part', () => {
+  it('keeps the connectors exact, carries the pins and the load over and gets a safety factor', async () => {
+    const M = await Module();
+    M.setup();
+    const mesh = refineMesh(connectorsModel([wallA, wallC, eyeB])!, 2);
+    const sel = (cx: number, cz: number) => boreTris(mesh, cx, cz, 4);
+    const sups = [{ triangles: sel(0, 16), type: 'pin' as const }, { triangles: sel(0, -16), type: 'pin' as const }];
+    const load = { triangles: sel(60, 0), kg: 5, dir: [0, 0, -1] as Vec3, kind: 'bearing' as const };
+    expect(sups.every((x) => x.triangles.length > 40)).toBe(true);
+    const r = runTopology({ mesh, material: PLA, selfWeight: false, supports: sups, loads: [load], voxelSize: 2 },
+      { volume: 0.25, maxIter: 60, setup: scratchSetup(10) }, () => {});
+    const keep = voxelSurface(r.grid, r.elCell, Float32Array.from(r.tags, (x) => (x === TAG_KEEP ? 1 : 0)), 0.5, 0);
+    const voids = voxelSurface(r.grid, r.elCell, Float32Array.from(r.tags, (x) => (x === TAG_VOID ? 1 : 0)), 0.5, 0);
+    const ex = exactDesign(M, r.surface, mesh, keep, { shapes: [], bodies: [] }, r.grid.h, { wholeOriginal: true, voids });
+    expect(ex.status).toBe('exact');
+    const dm = refineMesh({ positions: Float64Array.from(ex.surface.positions), indices: ex.surface.indices.slice() }, 2);
+    // the same tolerance as the app (exact connectors): only the bore walls come over, they are cylinders again
+    const tol = 0.05 * r.voxelSize;
+    const ts = sups.map((x) => transferRegion(mesh, x.triangles, dm, tol));
+    const tl = transferRegion(mesh, load.triangles, dm, tol);
+    for (const [k, tris] of [...ts, tl].entries()) {
+      const fit = cylinderFit(dm, tris)!;
+      expect(fit).not.toBeNull();
+      expect(Math.abs(fit.radius - 4)).toBeLessThan(0.05);
+      // the whole bore wall (area 2π·4·10 = 251 mm²) and nothing else
+      const src = [...sups.map((x) => x.triangles), load.triangles][k];
+      expect(trianglesArea(dm, tris) / trianglesArea(mesh, src)).toBeGreaterThan(0.97);
+      expect(trianglesArea(dm, tris) / trianglesArea(mesh, src)).toBeLessThan(1.01);
+    }
+    const a = runAnalysis({ mesh: dm, material: PLA, selfWeight: false, voxelSize: r.voxelSize / 2,
+      supports: ts.map((triangles) => ({ triangles, type: 'pin' as const })), loads: [{ ...load, triangles: tl }] }, () => {});
+    expect(Number.isFinite(a.safetyFactor)).toBe(true);
+    expect(a.safetyFactor).toBeGreaterThan(0);
+    // the shape weighs about the share of the design space plus the connectors
+    if (LOG) appendFileSync(LOG, `check: SF=${a.safetyFactor.toFixed(2)} maxStress=${a.maxStress.toFixed(2)} disp=${a.maxDisplacement.toFixed(4)} massG=${a.massG.toFixed(1)} optMass=${(r.domainMassG * r.volumeSolid).toFixed(1)} areaRatio=${[...ts, tl].map((t, k) => (trianglesArea(dm, t) / trianglesArea(mesh, [...sups.map((x) => x.triangles), load.triangles][k])).toFixed(3))} warnings=${a.warnings}\n`);
+  }, 600_000);
 });

@@ -15,12 +15,14 @@ import { clusterByIoU, iouMatrix, IOU_SAME, paretoOrder } from '../core/gen/clus
 import type { DensityField } from '../core/topo/start';
 import { designSurface } from '../core/topo/optimize';
 import { exactDesign } from '../core/topo/geometry';
-import { TAG_KEEP } from '../core/topo/pipeline';
+import { TAG_KEEP, TAG_VOID } from '../core/topo/pipeline';
 import { loadManifold } from '../worker/manifold';
 import { voxelSurface } from '../core/topo/optimize';
 import { renderThumbnail } from '../viewer/thumbnail';
 import { GenGallery, type GenCard } from './GenGallery';
 import { GenSetup } from './GenSetup';
+import { ConnectorEditor } from './ConnectorEditor';
+import { connectorsModel, type Connector } from '../core/gen/connectors';
 import { transferRegion } from '../core/transfer';
 import { Guide } from './Guide';
 import { MODE_TARGET } from '../core/analysis';
@@ -261,6 +263,9 @@ function makeModel(name: string, mesh: TriMesh): Model {
 
 /** largest voxel count of a topology optimisation (each design iteration is a full solve) */
 const TOPO_MAX_VOXELS = 100_000;
+/** design from nothing: margin of the design-space box around the connectors and free space in front of supports and loads (mm) */
+const SCRATCH_MARGIN = 15;
+const SCRATCH_CLEAR = 10;
 /** mode B (least material for a safety factor) solves twice per iteration: a smaller grid */
 const TOPO_LIGHT_MAX_VOXELS = 60_000;
 /** above this file size (MB) saving a study offers to keep only the Pareto variants */
@@ -477,6 +482,8 @@ export function App() {
   const gdImportKind = useRef<'space' | 'avoid'>('avoid');
   /** set-up read from a project, applied when its model is shown */
   const pendingSetup = useRef<TopoSetup | null>(null);
+  /** generative design from nothing: its connectors (null: the design starts from an imported part) */
+  const [connectors, setConnectors] = useState<Connector[] | null>(null);
   // generative design checked as a model of its own: the original set-up to go back to, the voxel size of the check
   const [origin, setOrigin] = useState<{ bodies: Body[]; model: Model; supports: Support[]; loads: LoadRegion[]; fileName: string; h: number; lost: number; dsetup: TopoSetup; app: AppKind } | null>(null);
   const [pendingRun, setPendingRun] = useState(false);
@@ -514,17 +521,17 @@ export function App() {
   useEffect(() => {
     const v = viewer.current;
     if (!v) return;
-    const on = advanced && !!model && screen === 'edit';
+    const on = gd && !!model && screen === 'edit';
     if (!on) { v.setDesignZones(null); return; }
     const css = getComputedStyle(document.documentElement);
     const col = (n: string, d: string) => css.getPropertyValue(n).trim() || d;
     v.onShapeChange = (i, sh) => setDsetup((x) => ({ ...x, avoid: { ...x.avoid, shapes: x.avoid.shapes.map((o, j) => (j === i ? sh : o)) } }));
     v.setDesignZones({
       keepTris: dsetup.keep.faces.flatMap((f) => f.triangles), shapes: dsetup.avoid.shapes, selected: shapeSel, gizmo,
-      avoidBodies: dsetup.avoid.bodies.map((b) => b.mesh), space: model ? designSpaceMesh(model.mesh, dsetup) : null,
+      avoidBodies: dsetup.avoid.bodies.map((b) => b.mesh), space: model && gen ? designSpaceMesh(model.mesh, dsetup) : null,
       keepColor: col('--gd-keep', '#16a34a'), avoidColor: col('--gd-avoid', '#dc2626'), spaceColor: col('--gd-space', '#6366f1'),
     });
-  }, [dsetup, shapeSel, gizmo, advanced, model, screen, dark]);
+  }, [dsetup, shapeSel, gizmo, advanced, model, screen, dark, app]);
   // leaving or reloading the page with a model loaded asks first (the browser shows its own question)
   useEffect(() => {
     if (!model) return;
@@ -1048,7 +1055,68 @@ export function App() {
     if (guided) setGuide((g) => Math.abs(g) + 1);
   }
 
+  /** the set-up of a design from nothing: a box around the connectors, the connectors solid, their bores and
+   * mating faces free (the user may change all of it) */
+  function scratchSetup(x: TopoSetup): TopoSetup {
+    return {
+      ...x,
+      space: x.space.kind === 'part' ? { kind: 'box', offset: SCRATCH_MARGIN } : x.space,
+      keep: { ...x.keep, faces: [], surface: false, part: true },
+      avoid: { ...x.avoid, clear: x.avoid.clear === undefined ? SCRATCH_CLEAR : x.avoid.clear },
+    };
+  }
+
+  /** start a design from nothing, or change its connectors (the model is rebuilt; supports and loads belong to the old faces) */
+  function applyConnectors(list: Connector[]) {
+    if ((supports.length || loads.length) && !window.confirm(t('conn.resetBc'))) return;
+    const first = connectors === null;
+    setConnectors(list);
+    const setupNow = first ? scratchSetup({ ...defaultTopoSetup(dsetup.volume), mode: dsetup.mode, sfTarget: dsetup.sfTarget }) : scratchSetup(dsetup);
+    const mesh = connectorsModel(list);
+    setFileName(t('conn.model'));
+    setImportError(null);
+    if (!mesh) {
+      pendingSetup.current = null;
+      setDsetup(setupNow);
+      setBodies([]);
+      clearInputs();
+      setModel(null);
+      viewer.current?.setMesh(null);
+      viewer.current?.setEnvironment(null);
+      return;
+    }
+    pendingSetup.current = setupNow;
+    finalize([{ id: nextId++, name: t('conn.model'), mesh, role: 'test' }], t('conn.model'), false);
+  }
+
+  /** leave the design from nothing: back to importing a part */
+  function leaveScratch() {
+    if ((supports.length || loads.length) && !window.confirm(t('conn.resetBc'))) return;
+    setConnectors(null);
+    pendingSetup.current = null;
+    setDsetup((x) => ({ ...defaultTopoSetup(x.volume), mode: x.mode, sfTarget: x.sfTarget }));
+    setBodies([]);
+    clearInputs();
+    setModel(null);
+    viewer.current?.setMesh(null);
+    viewer.current?.setEnvironment(null);
+  }
+
+  /** an imported piece as a connector */
+  async function importConnector(file: File | undefined) {
+    if (!file) return;
+    try {
+      const imp = await importFile(file, { yUp });
+      const mesh = mergeMeshes(imp.parts.map((x) => fromSoup(x.soup)).filter((m) => m.indices.length > 0));
+      if (!mesh.indices.length) return;
+      applyConnectors([...(connectors ?? []), { kind: 'mesh', name: file.name, mesh, offset: [0, 0, 0] }]);
+    } catch (e) {
+      setImportError(t('import.error', { msg: String((e as Error).message ?? e) }));
+    }
+  }
+
   function loadBodies(list: Body[], name: string) {
+    setConnectors(null);
     setFileName(name);
     setImportError(null);
     if (list.length === 0) throw new Error('empty');
@@ -1081,6 +1149,10 @@ export function App() {
     pendingSetup.current = p.topoSetup ?? defaultTopoSetup();
     pendingStudy.current = p.gen?.variants.length ? { variants: p.gen.variants.map((v) => ({ ...v })) } : null;
     if (p.gen?.params) setStudyParams(p.gen.params);
+    setConnectors(p.gen?.connectors ?? null);
+    if (p.gen?.connectors) setApp('gen');
+    // the topology optimisation only removes material: a set-up with a larger design space belongs to the generative design
+    else if (p.topoSetup && p.topoSetup.space.kind !== 'part') setApp('gen');
     if (p.gen?.variants.length) setApp('gen');
     const sups: Support[] = p.supports.map((x) => ({ id: nextId++, type: x.type, triangles: x.triangles, axes: x.axes ?? ALL_AXES, bed: x.bed && x.bed in BED_PRESETS ? x.bed : 'rigid' }));
     const nTri = p.mesh.indices.length / 3;
@@ -1183,7 +1255,7 @@ export function App() {
       })),
       settings: { advanced, voxelTarget, printed, printVec, fill, fillEnabled, caseNames, nl, buckling },
       topoSetup: dsetup,
-      gen: { params: studyParams, variants: [] },
+      gen: { params: studyParams, variants: [], ...(connectors ? { connectors } : {}) },
       result: withResult ? result : null,
     };
     const st = study && study.model === model ? study.variants : null;
@@ -1198,11 +1270,11 @@ export function App() {
       }
       return [{ ...card, state: card.state === 'running' ? 'queued' : card.state, ...(sv ? { stored: sv } : {}) }];
     });
-    let bytes = await encodeProject({ ...p, gen: { params: studyParams, variants: save() } });
+    let bytes = await encodeProject({ ...p, gen: { ...p.gen!, variants: save() } });
     if (bytes.length > STUDY_SAVE_MB * 1e6) {
       const front = paretoFront(st.map((v) => ({ mass: v.state === 'done' ? v.massG ?? Infinity : Infinity, sf: v.state === 'done' ? v.sf ?? null : null })));
       if (front.some((f, i) => !f && st[i].state === 'done') && window.confirm(t('gen.bigSave', { mb: fmt(bytes.length / 1e6, 0) }))) {
-        bytes = await encodeProject({ ...p, gen: { params: studyParams, variants: save(front) } });
+        bytes = await encodeProject({ ...p, gen: { ...p.gen!, variants: save(front) } });
       }
     }
     download(bytes, baseName(model.name) + PROJECT_EXT);
@@ -1371,7 +1443,9 @@ export function App() {
   }
 
   /** analysis input and options of an optimisation with the set-up ds (the resolution is capped) */
-  function topoJob(base: AnalysisInput, ds: TopoSetup) {
+  function topoJob(base: AnalysisInput, dsIn: TopoSetup) {
+    // the topology optimisation only removes material: the part is its design space
+    const ds: TopoSetup = app === 'topo' ? { ...dsIn, space: { kind: 'part' }, keep: { ...dsIn.keep, part: false } } : dsIn;
     // the optimisation runs 150–300 solves: the resolution is capped (mode B solves twice per iteration)
     const cap = ds.mode === 'light' ? TOPO_LIGHT_MAX_VOXELS : TOPO_MAX_VOXELS;
     const input: AnalysisInput = { ...base, voxelSize: undefined, targetVoxels: Math.min(base.targetVoxels ?? 25_000, cap), nonlinear: null, buckling: false, refine: false };
@@ -1443,7 +1517,8 @@ export function App() {
     return advanced ? { ...studyParams, mode: dsetup.mode, materials: mats }
       : { mode: dsetup.mode, values: essentialValues(dsetup.mode, genN), rMins: [null], materials: [material.id], coarseFine: studyParams.coarseFine };
   }
-  const genCtx = { cases: caseNames.length, symmetry: dsetup.symmetry, space: dsetup.space.kind };
+  // from nothing the design space is not varied (the "part" would be the connectors alone)
+  const genCtx = { cases: caseNames.length, symmetry: dsetup.symmetry, space: connectors ? 'body' as const : dsetup.space.kind };
 
   /**
    * variant study: the queued variants one after the other, each optimised and checked; finished ones stay.
@@ -1564,7 +1639,10 @@ export function App() {
       const M = await loadManifold();
       const keepMask = Float32Array.from(tags, (x) => (x === TAG_KEEP ? 1 : 0));
       const keep = keepMask.some((x) => x > 0) ? voxelSurface(grid, elCell, keepMask, 0.5, 0) : null;
-      const ex = exactDesign(M, surface, model.mesh, keep, { shapes: dsetup.avoid.shapes, bodies: dsetup.avoid.bodies.map((b) => b.mesh) }, grid.h);
+      const whole = !!dsetup.keep.part;
+      const voids = whole ? voxelSurface(grid, elCell, Float32Array.from(tags, (x) => (x === TAG_VOID ? 1 : 0)), 0.5, 0) : null;
+      const ex = exactDesign(M, surface, model.mesh, keep, { shapes: dsetup.avoid.shapes, bodies: dsetup.avoid.bodies.map((b) => b.mesh) }, grid.h,
+        { wholeOriginal: whole, voids });
       surface = ex.surface;
       geometry = ex.status;
     } catch { /* the iso surface stays */ }
@@ -1596,7 +1674,9 @@ export function App() {
   function transferDesign(res: TopologyResult, src: TriMesh, srcSups: Support[], srcLoads: LoadRegion[]) {
     const raw: TriMesh = { positions: Float64Array.from(res.surface.positions), indices: res.surface.indices.slice() };
     const mesh = refineMesh(raw, modelSize(raw) / MODEL_DETAIL[TIER].div, MODEL_DETAIL[TIER].maxTriangles);
-    const tol = res.voxelSize;
+    // connectors kept as a whole (design from nothing): their faces are exact in the result, a tight tolerance keeps
+    // new material next to them out of the regions; otherwise the faces moved up to a voxel (staircase, smoothing)
+    const tol = res.geometry === 'exact' && dsetup.keep.part ? 0.05 * res.voxelSize : res.voxelSize;
     let lost = 0;
     const sups = srcSups.flatMap((x) => {
       const tris = transferRegion(src, x.triangles, mesh, tol);
@@ -2060,6 +2140,13 @@ export function App() {
         )}
         {!model ? (
           <>
+            {gen && (
+              <div class="scratch-start">
+                <button class="primary" data-scratch onClick={() => applyConnectors([])}>{t('conn.start')}</button>
+                <small class="muted">{t('conn.startText')}</small>
+                <span class="muted small scratch-or">{t('conn.orPart')}</span>
+              </div>
+            )}
             <div
               class={`drop ${dragOver ? 'over' : ''}`}
               onClick={() => fileInput.current?.click()}
@@ -2140,6 +2227,27 @@ export function App() {
         {importError && <p class="error">{importError}</p>}
       </section>
     </>
+  );
+  /** step 1 of a generative design from nothing: the connectors */
+  const scratchSec = connectors !== null && (
+    <section class="scratch-sec">
+      <h2><StepIcon name="model" n={1} />{t('conn.step')} <Info text={t('conn.help')} /></h2>
+      <ConnectorEditor list={connectors} onChange={applyConnectors} disabled={!!running} onLeave={leaveScratch}
+        onImport={() => {
+          const el = document.createElement('input');
+          el.type = 'file';
+          el.accept = '.stl,.step,.stp,.obj,.3mf';
+          el.onchange = () => void importConnector(el.files?.[0]);
+          el.click();
+        }} />
+      {model && (
+        <div class="row between">
+          <span />
+          <button class="link with-ic" onClick={() => saveProject()}><Icon name="save" size={16} />{t('project.save')}</button>
+        </div>
+      )}
+      {importError && <p class="error">{importError}</p>}
+    </section>
   );
   const materialSec = (
     <>
@@ -2459,8 +2567,8 @@ export function App() {
   );
   const zonesSec = (
     <section class={`gd-zones ${model ? '' : 'disabled'} ${activeSec === 'design' ? 'sec-on' : ''}`}>
-      <h2><StepIcon name="zones" n={5} />{t(advanced ? 'topo.setup.stepSpace' : 'topo.setup.stepZones')} <Info text={t('topo.setup.setupHelp')} /></h2>
-      <TopoSetupPanel part="zones" advanced={advanced} {...setupProps} />
+      <h2><StepIcon name="zones" n={5} />{t(gen ? 'topo.setup.stepSpace' : 'topo.setup.stepZones')} <Info text={t('topo.setup.setupHelp')} /></h2>
+      <TopoSetupPanel part="zones" advanced={advanced} program={gen ? 'gen' : 'topo'} scratch={connectors !== null} {...setupProps} />
     </section>
   );
   /** "Topologieoptimierung": the same steps 1–4, then the zones and the goal; one optimised shape */
@@ -2521,7 +2629,7 @@ export function App() {
           </button>
         </div>
       )}
-      {advChipEl}{modelSec}{materialSec}{supportsSec}{loadsSec}{zonesSec}
+      {advChipEl}{connectors !== null ? scratchSec : modelSec}{materialSec}{supportsSec}{loadsSec}{zonesSec}
       <section class={`gd-goal ${model ? '' : 'disabled'}`}>
         <h2><StepIcon name="goal" n={6} />{t('gen.stepGoal')} <Info text={t('topo.help')} /></h2>
         {goalSeg}
