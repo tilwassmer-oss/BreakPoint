@@ -4,7 +4,7 @@ import { Icon } from './icons';
 import { Info } from './Info';
 
 /** Result of a topology optimisation (generative design): figures, history, strength check, STL download. */
-export function DesignPanel(props: {
+export function TopoResultPanel(props: {
   design: TopologyResult;
   /** mode A: share of material asked for */
   target: number;
@@ -42,58 +42,58 @@ export function DesignPanel(props: {
         <button class="back with-ic" onClick={props.onBack}><Icon name="back" size={16} />{t('result.back')}</button>
       </div>
       <section>
-        <h2>{t('design.resultTitle')} <span class="beta">Beta</span></h2>
+        <h2>{t('topo.resultTitle')} <span class="beta">Beta</span></h2>
         <p>{light
-          ? t('design.summaryLight', { p: fmt(kept * 100, 0), sf: fmt(props.sfTarget, 1) })
-          : t('design.summary', { p: fmt(kept * 100, 0), s: fmt(stiff * 100, 0) })}</p>
+          ? t('topo.summaryLight', { p: fmt(kept * 100, 0), sf: fmt(props.sfTarget, 1) })
+          : t('topo.summary', { p: fmt(kept * 100, 0), s: fmt(stiff * 100, 0) })}</p>
         <table class="values">
           <tbody>
-            <tr><td>{t('design.kept')}</td><td>{fmt(kept * 100, 0)} %{!light && <span class="muted small"> ({t('design.target', { p: fmt(props.target * 100, 0) })})</span>}</td></tr>
+            <tr><td>{t('topo.kept')}</td><td>{fmt(kept * 100, 0)} %{!light && <span class="muted small"> ({t('topo.target', { p: fmt(props.target * 100, 0) })})</span>}</td></tr>
             <tr class="design-check" data-check={ck?.state ?? 'none'}>
-              <td>{t('design.check')} <Info text={t('design.checkHelp')} /></td>
-              <td>{!ck || ck.state === 'running' ? <span class="muted">{t('design.checkRunning')}</span>
-                : ck.state === 'error' ? <span class="muted">{t('design.checkFailed')}</span>
+              <td>{t('topo.check')} <Info text={t('topo.checkHelp')} /></td>
+              <td>{!ck || ck.state === 'running' ? <span class="muted">{t('topo.checkRunning')}</span>
+                : ck.state === 'error' ? <span class="muted">{t('topo.checkFailed')}</span>
                 : <b class={short ? 'bad' : ''} data-check-sf={fmt(sfReal ?? 0, 2)}>{fmt(sfReal ?? 0, 2)}</b>}
-                {light && <span class="muted small"> ({t('design.sfGoal', { sf: fmt(props.sfTarget, 1) })})</span>}</td>
+                {light && <span class="muted small"> ({t('topo.sfGoal', { sf: fmt(props.sfTarget, 1) })})</span>}</td>
             </tr>
             {light && d.sfModel !== undefined && (
-              <tr><td>{t('design.sfModel')} <Info text={t('design.sfModelHelp')} /></td><td>{fmt(d.sfModel, 2)}</td></tr>
+              <tr><td>{t('topo.sfModel')} <Info text={t('topo.sfModelHelp')} /></td><td>{fmt(d.sfModel, 2)}</td></tr>
             )}
-            <tr><td>{t('design.mass')}</td><td>{fmt(d.massG, d.massG < 10 ? 1 : 0)} g → {fmt(massKept, massKept < 10 ? 1 : 0)} g</td></tr>
-            <tr><td>{t('design.stiffness')} <Info text={t('design.stiffnessHelp')} /></td><td>{fmt(stiff * 100, 0)} %</td></tr>
-            <tr><td>{t('design.efficiency')} <Info text={t('design.efficiencyHelp')} /></td><td>{fmt(perMat, 2)} ×</td></tr>
-            <tr><td>{t('design.iterations')}</td><td>{d.iterations} {d.converged ? t('design.converged') : t('design.notConverged')}</td></tr>
-            <tr><td>{t('design.grid')}</td><td>{d.voxels.toLocaleString()} · {fmt(d.voxelSize, 2)} mm · {fmt(d.seconds, 0)} s</td></tr>
+            <tr><td>{t('topo.mass')}</td><td>{fmt(d.massG, d.massG < 10 ? 1 : 0)} g → {fmt(massKept, massKept < 10 ? 1 : 0)} g</td></tr>
+            <tr><td>{t('topo.stiffness')} <Info text={t('topo.stiffnessHelp')} /></td><td>{fmt(stiff * 100, 0)} %</td></tr>
+            <tr><td>{t('topo.efficiency')} <Info text={t('topo.efficiencyHelp')} /></td><td>{fmt(perMat, 2)} ×</td></tr>
+            <tr><td>{t('topo.iterations')}</td><td>{d.iterations} {d.converged ? t('topo.converged') : t('topo.notConverged')}</td></tr>
+            <tr><td>{t('topo.grid')}</td><td>{d.voxels.toLocaleString()} · {fmt(d.voxelSize, 2)} mm · {fmt(d.seconds, 0)} s</td></tr>
           </tbody>
         </table>
         {short && (
           <div class="warn design-short" data-design-short>
-            <p class="small">{t('design.short', { sf: fmt(sfReal!, 2), t: fmt(props.sfTarget, 1) })}</p>
+            <p class="small">{t('topo.short', { sf: fmt(sfReal!, 2), t: fmt(props.sfTarget, 1) })}</p>
             <button class="small" disabled={!props.onRetarget} data-retarget onClick={() => props.onRetarget?.()}>
-              {t('design.retarget', { sf: fmt(sfNew, 2) })}
+              {t('topo.retarget', { sf: fmt(sfNew, 2) })}
             </button>
           </div>
         )}
-        {(d.hints ?? []).map((h) => <p key={h} class="warn small">{t(`gd.hint.${h}`)}</p>)}
+        {(d.hints ?? []).map((h) => <p key={h} class="warn small">{t(`topo.setup.hint.${h}`)}</p>)}
         {light ? <SfHistory history={d.history} target={props.sfTarget} /> : <History history={d.history} c0={d.compliance0} />}
         <label class="check">
           <input type="checkbox" checked={props.showPart} onChange={(e) => props.onShowPart((e.target as HTMLInputElement).checked)} />
-          {t('design.showPart')}
+          {t('topo.showPart')}
         </label>
-        <button class="primary with-ic" disabled={!props.onVerify} onClick={() => props.onVerify?.()}><Icon name="run" size={16} />{t('design.verify')}</button>
-        <p class="muted small">{t('design.verifyHelp')}</p>
+        <button class="primary with-ic" disabled={!props.onVerify} onClick={() => props.onVerify?.()}><Icon name="run" size={16} />{t('topo.verify')}</button>
+        <p class="muted small">{t('topo.verifyHelp')}</p>
         <div class="row design-dl">
-          <button class="with-ic design-stl" onClick={props.onStl}><Icon name="download" size={16} />{t('design.stl')}</button>
-          <button class="with-ic design-3mf" data-3mf onClick={props.on3mf}><Icon name="download" size={16} />{t('design.3mf')}</button>
+          <button class="with-ic design-stl" onClick={props.onStl}><Icon name="download" size={16} />{t('topo.stl')}</button>
+          <button class="with-ic design-3mf" data-3mf onClick={props.on3mf}><Icon name="download" size={16} />{t('topo.3mf')}</button>
         </div>
-        {d.geometry && d.geometry !== 'exact' && <p class="muted small" data-geometry={d.geometry}>{t(`design.geometry.${d.geometry}`)}</p>}
+        {d.geometry && d.geometry !== 'exact' && <p class="muted small" data-geometry={d.geometry}>{t(`topo.geometry.${d.geometry}`)}</p>}
       </section>
       <section>
-        <h3>{t('design.limitsTitle')}</h3>
+        <h3>{t('topo.limitsTitle')}</h3>
         <ul class="small design-notes">
-          <li>{t(light ? 'design.limit1Light' : 'design.limit1')}</li>
-          <li>{t('design.limit2')}</li>
-          <li>{t('design.limit3')}</li>
+          <li>{t(light ? 'topo.limit1Light' : 'topo.limit1')}</li>
+          <li>{t('topo.limit2')}</li>
+          <li>{t('topo.limit3')}</li>
         </ul>
       </section>
     </div>
@@ -111,11 +111,11 @@ function History({ history, c0 }: { history: TopologyResult['history']; c0: numb
   const d = vals.map((v, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join('');
   return (
     <figure class="design-hist">
-      <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={t('design.history')}>
+      <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={t('topo.history')}>
         <line x1={P} x2={W - P} y1={H - P} y2={H - P} class="axis" />
         <path d={d} class="line" />
       </svg>
-      <figcaption class="muted small">{t('design.history')}</figcaption>
+      <figcaption class="muted small">{t('topo.history')}</figcaption>
     </figure>
   );
 }
@@ -132,13 +132,13 @@ function SfHistory({ history, target }: { history: TopologyResult['history']; ta
   const vol = history.map((h, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${(H - P - h.v * (H - 2 * P)).toFixed(1)}`).join('');
   return (
     <figure class="design-hist">
-      <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={t('design.historyLight')}>
+      <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={t('topo.historyLight')}>
         <line x1={P} x2={W - P} y1={H - P} y2={H - P} class="axis" />
         <line x1={P} x2={W - P} y1={y(target)} y2={y(target)} class="target" />
         <path d={vol} class="line vol" />
         <path d={d} class="line" />
       </svg>
-      <figcaption class="muted small">{t('design.historyLight')}</figcaption>
+      <figcaption class="muted small">{t('topo.historyLight')}</figcaption>
     </figure>
   );
 }

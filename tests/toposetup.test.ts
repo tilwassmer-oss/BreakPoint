@@ -6,8 +6,8 @@ import { runTopology } from '../src/core/analysis';
 import { DEFAULT_LIMITS } from '../src/core/evaluate';
 import { DEFAULT_MATERIALS } from '../src/core/materials';
 import { boxMesh } from '../src/core/mesh';
-import { defaultDesignSetup, insideShape, migrateDesignSetup, type DesignSetup } from '../src/core/gd/setup';
-import { TAG_KEEP, TAG_VOID } from '../src/core/gd/pipeline';
+import { defaultTopoSetup, insideShape, migrateTopoSetup, type TopoSetup } from '../src/core/topo/setup';
+import { TAG_KEEP, TAG_VOID } from '../src/core/topo/pipeline';
 import { decodeProject, encodeProject, packBinary, type ProjectData } from '../src/app/project';
 import { beam, facesWithNormal } from './helpers';
 
@@ -17,7 +17,7 @@ const inp = {
   mesh: m, material: PLA, voxelSize: 1, selfWeight: false,
   fixed: facesWithNormal(m, 0, -1), loads: [{ triangles: facesWithNormal(m, 0, 1), kg: 5 }],
 };
-const setup = (patch: Partial<DesignSetup>): DesignSetup => ({ ...defaultDesignSetup(0.4), ...patch });
+const setup = (patch: Partial<TopoSetup>): TopoSetup => ({ ...defaultTopoSetup(0.4), ...patch });
 const ijk = (c: number, nx: number, ny: number) => [c % nx, Math.floor(c / nx) % ny, Math.floor(c / (nx * ny))];
 
 describe('GD v2 set-up: symmetry', () => {
@@ -116,8 +116,8 @@ describe('GD v2 set-up: weights', () => {
 
 describe('GD v2 set-up: project file and migration', () => {
   it('fills defaults for missing or broken fields (old projects: mode A, automatic keep zone)', () => {
-    expect(migrateDesignSetup(undefined)).toEqual(defaultDesignSetup());
-    const s = migrateDesignSetup({ volume: 7, rMin: -1, symmetry: [1, 0, 0], space: { kind: 'box', offset: 'x' }, keep: { auto: false } });
+    expect(migrateTopoSetup(undefined)).toEqual(defaultTopoSetup());
+    const s = migrateTopoSetup({ volume: 7, rMin: -1, symmetry: [1, 0, 0], space: { kind: 'box', offset: 'x' }, keep: { auto: false } });
     expect(s.volume).toBe(0.95);
     expect(s.rMin).toBeNull();
     expect(s.symmetry).toEqual([true, false, false]);
@@ -125,10 +125,10 @@ describe('GD v2 set-up: project file and migration', () => {
     expect(s.keep.auto).toBe(false);
     expect(s.mode).toBe('stiff');
     expect(s.sfTarget).toBe(2);
-    const b = migrateDesignSetup({ mode: 'light', sfTarget: 2.6 });
+    const b = migrateTopoSetup({ mode: 'light', sfTarget: 2.6 });
     expect(b.mode).toBe('light');
     expect(b.sfTarget).toBe(2.6);
-    expect(migrateDesignSetup({ mode: 'other', sfTarget: -3 })).toMatchObject({ mode: 'stiff', sfTarget: 1 });
+    expect(migrateTopoSetup({ mode: 'other', sfTarget: -3 })).toMatchObject({ mode: 'stiff', sfTarget: 1 });
   });
 
   const base: ProjectData = {
@@ -151,7 +151,7 @@ describe('GD v2 set-up: project file and migration', () => {
     const doc = { format: 'breakpoint', version: 1, ...base, supports: base.supports.map((s) => ({ ...s, triangles: Int32Array.from(s.triangles) })), loads: base.loads.map((l) => ({ ...l, triangles: Int32Array.from(l.triangles) })) };
     const gz = new Uint8Array(await new Response(new Blob([packBinary(doc) as BlobPart]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer());
     const q = await decodeProject(gz);
-    expect(q.designSetup).toEqual(defaultDesignSetup());
+    expect(q.designSetup).toEqual(defaultTopoSetup());
     const r = runTopology({ ...inp, mesh: q.mesh }, { volume: q.designSetup!.volume, maxIter: 20, setup: q.designSetup }, () => {});
     expect(r.method.optimizer).toBe('mma');
     expect(Math.abs(r.volume - 0.4)).toBeLessThan(0.01);

@@ -18,8 +18,8 @@ import { runNonlinear, type NLMaterial } from './nonlinear';
 import { cylinderFit, meshBBox, meshVolume, subdivideForDisplay, type TriMesh, type Vec3 } from './mesh';
 import { runSubmodel, sampleSubmodel } from './submodel';
 import { cellFractions, countSolid, voxelize, voxelizeIn, voxelSizeForTarget, type VoxelGrid } from './voxelize';
-import { bcSymmetric, computeTags, designSpaceMesh, mirrorGroups } from './gd/setup';
-import { optimizeTopology, type TopoOptions, type TopoProgress, type TopoResult } from './topopt';
+import { bcSymmetric, computeTags, designSpaceMesh, mirrorGroups } from './topo/setup';
+import { optimizeTopology, type TopoOptions, type TopoProgress, type TopoResult } from './topo/optimize';
 
 export type Mode = 'fast' | 'accurate';
 

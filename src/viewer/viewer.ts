@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
-import type { AvoidShape } from '../core/gd/setup';
+import type { AvoidShape } from '../core/topo/setup';
 import type { TriMesh, Vec3 } from '../core/mesh';
 import { insidePolygon } from '../app/selection';
 

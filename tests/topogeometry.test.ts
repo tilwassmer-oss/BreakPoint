@@ -5,9 +5,9 @@
 import { describe, expect, it } from 'vitest';
 import { deflateRawSync, inflateRawSync } from 'node:zlib';
 import Module from 'manifold-3d';
-import { exactDesign, isoSurface, taubin, type Surface } from '../src/core/gd/geometry';
-import { crc32, make3mf } from '../src/core/gd/threemf';
-import { voxelSurface } from '../src/core/topopt';
+import { exactDesign, isoSurface, taubin, type Surface } from '../src/core/topo/geometry';
+import { crc32, make3mf } from '../src/core/topo/threemf';
+import { voxelSurface } from '../src/core/topo/optimize';
 
 /** every directed edge once and its reverse once: closed and consistently oriented */
 function closedOriented(s: Surface): boolean {

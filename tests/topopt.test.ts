@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { runAnalysis, runTopology } from '../src/core/analysis';
 import { DEFAULT_MATERIALS } from '../src/core/materials';
-import { binaryStl, voxelSurface } from '../src/core/topopt';
+import { binaryStl, voxelSurface } from '../src/core/topo/optimize';
 import { transferRegion } from '../src/core/transfer';
 import { beam, facesWithNormal } from './helpers';
 

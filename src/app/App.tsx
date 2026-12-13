@@ -1,20 +1,21 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type { AnalysisInput, AnalysisPart, Mode, TopologyResult } from '../core/analysis';
-import { binaryStl, type TopoOptions } from '../core/topopt';
-import { DesignPanel } from './DesignPanel';
+import { binaryStl, type TopoOptions } from '../core/topo/optimize';
+import { TopoResultPanel } from './TopoResultPanel';
 import { Confirm } from './Confirm';
 import { toolCursor } from './cursors';
-import { DesignSetupPanel, type Gizmo } from './DesignSetupPanel';
-import { defaultDesignSetup, designSpaceMesh, type DesignSetup } from '../core/gd/setup';
-import { make3mf } from '../core/gd/threemf';
-import { dequantize, paretoFront, quantize, studyCount, studyVariants, type StudyParams } from '../core/gd/study';
-import { designSurface } from '../core/topopt';
-import { exactDesign } from '../core/gd/geometry';
-import { TAG_KEEP } from '../core/gd/pipeline';
+import { TopoSetupPanel, type Gizmo } from './TopoSetupPanel';
+import { defaultTopoSetup, designSpaceMesh, type TopoSetup } from '../core/topo/setup';
+import { make3mf } from '../core/topo/threemf';
+import { dequantize, paretoFront, quantize, genCount, genVariants, essentialValues, type GenParams } from '../core/gen/variants';
+import { designSurface } from '../core/topo/optimize';
+import { exactDesign } from '../core/topo/geometry';
+import { TAG_KEEP } from '../core/topo/pipeline';
 import { loadManifold } from '../worker/manifold';
-import { voxelSurface } from '../core/topopt';
+import { voxelSurface } from '../core/topo/optimize';
 import { renderThumbnail } from '../viewer/thumbnail';
-import { StudyPanel, StudySetup, type StudyCard } from './StudyPanel';
+import { GenGallery, type GenCard } from './GenGallery';
+import { GenSetup } from './GenSetup';
 import { transferRegion } from '../core/transfer';
 import { Guide } from './Guide';
 import { MODE_TARGET } from '../core/analysis';
@@ -77,13 +78,20 @@ function viaOf(l: { via: 'direct' | BedKey; kind: LoadKind; shape: LoadShape }):
 }
 /** counterpart of new supports: steel (compliant) – a rigid clamp gives singular stress peaks at its rim */
 const DEFAULT_BED: BedKey = 'steel';
-const ACCENT = { essential: '#0d9488', advanced: '#2563eb', gdEssential: '#db2777', gdAdvanced: '#9333ea' };
-/** the two programs: "Festigkeit prüfen" (strength check) and "Generatives Design" */
-type AppKind = 'check' | 'gd';
-/** program chosen in the address (?app=check / ?app=gd), else the start screen asks */
+const ACCENT = {
+  check: { essential: '#0d9488', advanced: '#2563eb' },
+  topo: { essential: '#ca8a04', advanced: '#c2410c' },
+  gen: { essential: '#db2777', advanced: '#9333ea' },
+};
+/** the three programs: "Festigkeit prüfen" (strength check), "Topologieoptimierung" (one optimised shape) and
+ *  "Generatives Design" (many proposals to choose from); they share the part, supports, loads and the core */
+type AppKind = 'check' | 'topo' | 'gen';
+const APPS: AppKind[] = ['check', 'topo', 'gen'];
+const APP_ICON = { check: 'run', topo: 'shape', gen: 'gallery' } as const;
+/** program chosen in the address (?app=check / topo / gen; the older ?app=gd is the topology optimisation) */
 function initialApp(): AppKind | null {
   const a = new URLSearchParams(location.search).get('app');
-  return a === 'check' || a === 'gd' ? a : null;
+  return a === 'gd' ? 'topo' : a === 'check' || a === 'topo' || a === 'gen' ? a : null;
 }
 
 type Role = 'test' | 'env' | 'remove';
@@ -254,7 +262,7 @@ const TOPO_LIGHT_MAX_VOXELS = 60_000;
 const STUDY_SAVE_MB = 50;
 
 /** one variant of a study: its card and, once computed (or rebuilt from a project), the run behind it */
-interface StudyVariant extends StudyCard {
+interface GenVariant extends GenCard {
   run?: DesignRun;
   /** from a project: densities to rebuild the shape from */
   stored?: StoredVariant;
@@ -360,7 +368,9 @@ export function App() {
 
   const [advanced, setAdvanced] = useState<boolean>(() => stored('printcheck.advanced', false));
   const [app, setApp] = useState<AppKind | null>(initialApp);
-  const gd = app === 'gd';
+  /** topology optimisation or generative design: the design set-up (zones, goal) is shown */
+  const gd = app === 'topo' || app === 'gen';
+  const gen = app === 'gen';
   const [dark, setDark] = useState<boolean>(() =>
     stored<boolean | null>('printcheck.dark', null) ?? (typeof matchMedia === 'function' && matchMedia('(prefers-color-scheme: dark)').matches));
   useEffect(() => {
@@ -417,41 +427,45 @@ export function App() {
   const [guide, setGuide] = useState(0);
   // generative design: share of the material to keep, the last design and whether the original part is shown
   // the design set-up (v2): space, keep / keep-free zones, symmetry, weights; its share of material is the slider
-  const [dsetup, setDsetup] = useState<DesignSetup>(() => defaultDesignSetup());
+  const [dsetup, setDsetup] = useState<TopoSetup>(() => defaultTopoSetup());
   const topoVol = dsetup.volume;
   const setTopoVol = (v: number) => setDsetup((x) => ({ ...x, volume: v }));
   const [shapeSel, setShapeSel] = useState(-1);
   const [gizmo, setGizmo] = useState<Gizmo>('translate');
   const gdImportKind = useRef<'space' | 'avoid'>('avoid');
   /** set-up read from a project, applied when its model is shown */
-  const pendingSetup = useRef<DesignSetup | null>(null);
+  const pendingSetup = useRef<TopoSetup | null>(null);
   // generative design checked as a model of its own: the original set-up to go back to, the voxel size of the check
-  const [origin, setOrigin] = useState<{ bodies: Body[]; model: Model; supports: Support[]; loads: LoadRegion[]; fileName: string; h: number; lost: number; dsetup: DesignSetup } | null>(null);
+  const [origin, setOrigin] = useState<{ bodies: Body[]; model: Model; supports: Support[]; loads: LoadRegion[]; fileName: string; h: number; lost: number; dsetup: TopoSetup; app: AppKind } | null>(null);
   const [pendingRun, setPendingRun] = useState(false);
   const [design, setDesign] = useState<DesignRun | null>(null);
+  /** the proposal of the generative design that is open (export, check); the topology run stays apart */
+  const [genRun, setGenRun] = useState<DesignRun | null>(null);
+  /** the run the design screen shows: the program's own */
+  const shownRun = gen ? genRun : design;
   /** strength check of the optimised shape, run right after each optimisation */
   const checkWorker = useRef<Worker | null>(null);
   /** resolves a check that is cut off (cancel, new run) */
   const checkStop = useRef<(() => void) | null>(null);
   // variant study (phase 5): parameter lists, the variants, the one shown, whether the open design came from it
-  const [studyOn, setStudyOn] = useState(false);
-  const [studyParams, setStudyParams] = useState<StudyParams>({ mode: 'stiff', values: [0.25, 0.35], rMins: [null], materials: [] });
-  const [study, setStudy] = useState<{ variants: StudyVariant[]; model: { name: string } } | null>(null);
+  /** Essential generative design: the number of proposals */
+  const [genN, setGenN] = useState(4);
+  const [studyParams, setStudyParams] = useState<GenParams>({ mode: 'stiff', values: [0.25, 0.35], rMins: [null], materials: [] });
+  const [study, setStudy] = useState<{ variants: GenVariant[]; model: { name: string } } | null>(null);
   const [studySel, setStudySel] = useState(-1);
-  const [fromStudy, setFromStudy] = useState(false);
   const [studyNote, setStudyNote] = useState<string | null>(null);
   const studyAbort = useRef(false);
   /** rejects the running optimisation promise when it is cancelled */
   const topoStop = useRef<(() => void) | null>(null);
   /** study read from a project, applied when its model is shown */
-  const pendingStudy = useRef<{ variants: StudyVariant[] } | null>(null);
+  const pendingStudy = useRef<{ variants: GenVariant[] } | null>(null);
   const [showPart, setShowPart] = useState(true);
   const runTopo = useRef<TopoOptions | null>(null);
   useEffect(() => {
-    const shown = screen === 'design' && design ? design.res.surface
+    const shown = screen === 'design' && shownRun ? shownRun.res.surface
       : screen === 'study' && study && studySel >= 0 ? study.variants[studySel]?.run?.res.surface ?? null : null;
     viewer.current?.setDesign(shown, showPart);
-  }, [screen, design, showPart, model, dark, study, studySel]);
+  }, [screen, shownRun, showPart, model, dark, study, studySel]);
   // design set-up over the model (edit screen, generative design section visible)
   useEffect(() => {
     const v = viewer.current;
@@ -478,7 +492,7 @@ export function App() {
   useEffect(() => {
     const next = pendingSetup.current;
     pendingSetup.current = null;
-    setDsetup((x) => next ?? { ...defaultDesignSetup(x.volume), mode: x.mode, sfTarget: x.sfTarget, rMin: x.rMin, symmetry: x.symmetry });
+    setDsetup((x) => next ?? { ...defaultTopoSetup(x.volume), mode: x.mode, sfTarget: x.sfTarget, rMin: x.rMin, symmetry: x.symmetry });
     setShapeSel(-1);
     // a project brings its study; the study stays while one of its shapes is checked as a model and after going back
     const ps = pendingStudy.current;
@@ -523,7 +537,7 @@ export function App() {
   const partsKey = parts.length
     ? JSON.stringify([material.id, material.E, material.nu, material.density, ...parts.map((p) => [p.name, p.material.id, p.material.E, p.material.nu, p.material.density])])
     : '';
-  const accent = gd ? (advanced ? ACCENT.gdAdvanced : ACCENT.gdEssential) : advanced ? ACCENT.advanced : ACCENT.essential;
+  const accent = ACCENT[app ?? 'check'][advanced ? 'advanced' : 'essential'];
 
   // a result stays valid as long as geometry, supports, loads and self weight are unchanged; material and print
   // direction are handled exactly by the evaluation. A different resolution (or switching Essential/Advanced) keeps
@@ -985,7 +999,7 @@ export function App() {
     viewer.current?.setMesh(m.mesh);
     viewer.current?.setEnvironment(env.length ? mergeMeshes(env.map((b) => b.mesh)) : null);
     // with the guide open, clicks into the model do nothing until it asks for one (closing it hands back "fixed")
-    const guided = offerGuide && app !== 'gd';
+    const guided = offerGuide && !gd;
     setTool(guided ? 'none' : 'fixed');
     if (guided) setGuide((g) => Math.abs(g) + 1);
   }
@@ -1020,8 +1034,9 @@ export function App() {
   async function openProject(file: File) {
     const p = await decodeProject(new Uint8Array(await file.arrayBuffer()));
     const m = makeModel(p.name, p.mesh);
-    pendingSetup.current = p.designSetup ?? defaultDesignSetup();
+    pendingSetup.current = p.designSetup ?? defaultTopoSetup();
     pendingStudy.current = p.study ? { variants: p.study.map((v) => ({ ...v })) } : null;
+    if (p.study?.length) setApp('gen');
     const sups: Support[] = p.supports.map((x) => ({ id: nextId++, type: x.type, triangles: x.triangles, axes: x.axes ?? ALL_AXES, bed: x.bed && x.bed in BED_PRESETS ? x.bed : 'rigid' }));
     const nTri = p.mesh.indices.length / 3;
     const lds: LoadRegion[] = p.loads.map((l) => ({
@@ -1140,7 +1155,7 @@ export function App() {
     let bytes = await encodeProject({ ...p, study: save() });
     if (bytes.length > STUDY_SAVE_MB * 1e6) {
       const front = paretoFront(st.map((v) => ({ mass: v.state === 'done' ? v.massG ?? Infinity : Infinity, sf: v.state === 'done' ? v.sf ?? null : null })));
-      if (front.some((f, i) => !f && st[i].state === 'done') && window.confirm(t('study.bigSave', { mb: fmt(bytes.length / 1e6, 0) }))) {
+      if (front.some((f, i) => !f && st[i].state === 'done') && window.confirm(t('gen.bigSave', { mb: fmt(bytes.length / 1e6, 0) }))) {
         bytes = await encodeProject({ ...p, study: save(front) });
       }
     }
@@ -1310,7 +1325,7 @@ export function App() {
   }
 
   /** analysis input and options of an optimisation with the set-up ds (the resolution is capped) */
-  function topoJob(base: AnalysisInput, ds: DesignSetup) {
+  function topoJob(base: AnalysisInput, ds: TopoSetup) {
     // the optimisation runs 150–300 solves: the resolution is capped (mode B solves twice per iteration)
     const cap = ds.mode === 'light' ? TOPO_LIGHT_MAX_VOXELS : TOPO_MAX_VOXELS;
     const input: AnalysisInput = { ...base, voxelSize: undefined, targetVoxels: Math.min(base.targetVoxels ?? 25_000, cap), nonlinear: null, buckling: false, refine: false };
@@ -1353,7 +1368,7 @@ export function App() {
   }
 
   /** generative design: topology optimisation with the current supports and loads */
-  async function optimize(setupOver?: DesignSetup) {
+  async function optimize(setupOver?: TopoSetup) {
     const checked = checkedInput(true);
     if (!checked || !model) return;
     const ds = setupOver ?? dsetup;
@@ -1368,7 +1383,6 @@ export function App() {
       setDesign({ res, ...snap, check: { state: 'running' } });
       checkDesign(res, bc);
       setShowPart(true);
-      setFromStudy(false);
       setScreen('design');
     } catch (e) {
       setRunning(null);
@@ -1383,14 +1397,16 @@ export function App() {
     if (!checked || !model) return;
     stopBackground();
     const mats = studyParams.materials.length ? studyParams.materials : [material.id];
+    const params: GenParams = advanced ? { ...studyParams, mode: dsetup.mode, materials: mats }
+      : { mode: dsetup.mode, values: essentialValues(dsetup.mode, genN), rMins: [null], materials: [material.id] };
     let st = resume && study && study.model === model ? study : {
       model,
-      variants: studyVariants({ ...studyParams, mode: dsetup.mode, materials: mats }).map((p): StudyVariant => {
+      variants: genVariants(params).map((p): GenVariant => {
         const m = materials.find((x) => x.id === p.material) ?? material;
         return { params: p, materialName: matName(m), state: 'queued' };
       }),
     };
-    const put = (i: number, patch: Partial<StudyVariant>) => {
+    const put = (i: number, patch: Partial<GenVariant>) => {
       st = { ...st, variants: st.variants.map((v, j) => (j === i ? { ...v, ...patch } : v)) };
       setStudy(st);
     };
@@ -1402,12 +1418,12 @@ export function App() {
     for (let k = 0; k < todo.length && !studyAbort.current; k++) {
       const i = todo[k], p = st.variants[i].params;
       const mat = materials.find((m) => m.id === p.material) ?? material;
-      const ds: DesignSetup = { ...dsetup, mode: p.mode, rMin: p.rMin ?? dsetup.rMin, ...(p.mode === 'stiff' ? { volume: p.value } : { sfTarget: p.value }) };
+      const ds: TopoSetup = { ...dsetup, mode: p.mode, rMin: p.rMin ?? dsetup.rMin, ...(p.mode === 'stiff' ? { volume: p.value } : { sfTarget: p.value }) };
       const base = buildInput(undefined, { ...bc, material: mat });
       if (!base) break;
       const { input, topo } = topoJob(base, ds);
       put(i, { state: 'running' });
-      setStudyNote(t('study.note', { i: k + 1, n: todo.length }));
+      setStudyNote(t('gen.note', { i: k + 1, n: todo.length }));
       let res: TopologyResult;
       try {
         res = await topoRun(input, topo);
@@ -1416,7 +1432,7 @@ export function App() {
         put(i, { state: 'failed' });
         continue;
       }
-      setStudyNote(t('study.noteCheck', { i: k + 1, n: todo.length }));
+      setStudyNote(t('gen.noteCheck', { i: k + 1, n: todo.length }));
       const sf = await checkRun(res, bc, mat);
       const run: DesignRun = { res, ...keys, volume: ds.volume, mode: ds.mode, sfTarget: ds.sfTarget, check: sf == null ? { state: 'error' } : { state: 'done', sf } };
       put(i, {
@@ -1435,7 +1451,7 @@ export function App() {
   }
 
   /** a study variant read from a project: its shape rebuilt from the stored densities */
-  async function rebuildVariant(v: StudyVariant): Promise<DesignRun | null> {
+  async function rebuildVariant(v: GenVariant): Promise<DesignRun | null> {
     const sv = v.stored;
     if (!sv || !model) return null;
     const rho = dequantize(sv.res.rhoQ);
@@ -1469,8 +1485,7 @@ export function App() {
       const r = run;
       setStudy((s) => (s ? { ...s, variants: s.variants.map((x, j) => (j === i ? { ...x, run: r } : x)) } : s));
     }
-    setDesign(run);
-    setFromStudy(true);
+    setGenRun(run);
     setShowPart(true);
     setScreen('design');
   }
@@ -1539,11 +1554,12 @@ export function App() {
 
   /** stage 2: take the optimised shape over as the model, carry supports and loads over and compute it */
   function verifyDesign() {
-    if (!design || !model || design.model !== model) return;
+    const design = shownRun;
+    if (!design || !model || design.model !== model || !app) return;
     const { mesh, sups, lds, lost } = transferDesign(design.res, model.mesh, supports, loads);
     checkStop.current?.();
-    const name = `${baseName(model.name)}-${t('design.fileSuffix')}`;
-    setOrigin({ bodies, model, supports, loads, fileName, h: design.res.voxelSize / 2, lost, dsetup });
+    const name = `${baseName(model.name)}-${t('topo.fileSuffix')}`;
+    setOrigin({ bodies, model, supports, loads, fileName, h: design.res.voxelSize / 2, lost, dsetup, app });
     const m = makeModel(name, mesh);
     setBodies([{ id: nextId++, name, mesh, role: 'test' }, ...bodies.filter((b) => b.role === 'env')]);
     setModel(m);
@@ -1580,11 +1596,14 @@ export function App() {
     setScreen('edit');
   }
 
-  /** bridge back from the check of an optimised shape to the generative design (its result stays) */
+  /** bridge back from the check of an optimised shape to the program it came from (its result stays) */
   function backToDesign() {
-    const run = design && origin && design.model === origin.model;
+    if (!origin) return;
+    const back = origin.app === 'check' ? 'topo' : origin.app;
+    const r = back === 'gen' ? genRun : design;
+    const run = !!r && r.model === origin.model;
     restoreOriginal();
-    setApp('gd');
+    setApp(back);
     setScreen(run ? 'design' : 'edit');
   }
 
@@ -1604,14 +1623,16 @@ export function App() {
   }, [pendingRun, model, supports, loads]);
 
   async function saveDesign3mf() {
+    const design = shownRun;
     if (!design) return;
-    const name = `${baseName(design.model.name)}-${t('design.fileSuffix')}`;
+    const name = `${baseName(design.model.name)}-${t('topo.fileSuffix')}`;
     download(await make3mf(design.res.surface, name), `${name}.3mf`);
   }
 
   function saveDesignStl() {
+    const design = shownRun;
     if (!design) return;
-    download(binaryStl(design.res.surface), `${baseName(design.model.name)}-${t('design.fileSuffix')}.stl`);
+    download(binaryStl(design.res.surface), `${baseName(design.model.name)}-${t('topo.fileSuffix')}.stl`);
   }
 
   /** a long run in advanced asks first: estimate, what the finer grid brings, a quicker resolution to use instead */
@@ -1925,12 +1946,12 @@ export function App() {
         <h2><StepIcon name="model" n={1} />{t('step.import')}</h2>
         {origin && model && model !== origin.model && (
           <div class="design-origin">
-            <p>{t('design.isDesign', { name: origin.model.name })}</p>
-            <p class="muted small">{t('design.isDesignNote', { h: fmt(origin.h, 2) })}</p>
-            {origin.lost > 0 && <p class="warn">{t('design.lost', { n: origin.lost })}</p>}
+            <p>{t('topo.isDesign', { name: origin.model.name })}</p>
+            <p class="muted small">{t('topo.isDesignNote', { h: fmt(origin.h, 2) })}</p>
+            {origin.lost > 0 && <p class="warn">{t('topo.lost', { n: origin.lost })}</p>}
             <div class="row">
-              <button class="small with-ic" data-back-gd onClick={backToDesign}><Icon name="back" size={14} />{t('app.backToGd')}</button>
-              <button class="link small" onClick={restoreOriginal}>{t('design.backToOriginal')}</button>
+              <button class="small with-ic" data-back-design onClick={backToDesign}><Icon name="back" size={14} />{t(origin.app === 'gen' ? 'app.backToGen' : 'app.backToTopo')}</button>
+              <button class="link small" onClick={restoreOriginal}>{t('topo.backToOriginal')}</button>
             </div>
           </div>
         )}
@@ -2283,54 +2304,85 @@ export function App() {
         {runError && <p class="error">{runError}</p>}
       </section>
       <div class="app-bridge">
-        <span>{t('app.bridgeToGd')}</span>
-        <button class="link with-ic" data-to-gd disabled={!model || !!running} onClick={() => switchApp('gd')}>{t('app.toGd')}<Icon name="forward" size={14} /></button>
+        <span>{t('app.bridgeToDesign')}</span>
+        <button class="link with-ic" data-to-topo disabled={!model || !!running} onClick={() => switchApp('topo')}>{t('app.toTopo')}<Icon name="forward" size={14} /></button>
+        <button class="link with-ic" data-to-gen disabled={!model || !!running} onClick={() => switchApp('gen')}>{t('app.toGen')}<Icon name="forward" size={14} /></button>
       </div>
     </>
   );
-  /** "Generatives Design": the same steps 1–4, then the zones and the goal */
-  const gdPanel = (
+  const genParams: GenParams = { ...studyParams, materials: studyParams.materials.length ? studyParams.materials : [material.id] };
+  /** the goal (A stiff / B light) both design programs share */
+  const goalSeg = (
     <>
-      {!running && model && ((design && design.model === model) || (study && study.model === model)) && (
+      <div class="seg gd-mode" role="group" aria-label={t('topo.goal')}>
+        {(['stiff', 'light'] as const).map((m) => (
+          <button key={m} class={dsetup.mode === m ? 'on' : ''} aria-pressed={dsetup.mode === m} data-gd-mode={m} disabled={!!running}
+            onClick={() => setDsetup((x) => ({ ...x, mode: m }))}>{t(`topo.goal.${m}`)}</button>
+        ))}
+      </div>
+      <small class="muted">{t(`topo.goalHelp.${dsetup.mode}`)}</small>
+    </>
+  );
+  /** resolution, further settings and speed, then the run button */
+  const runBlock = (runBtn: preact.JSX.Element) => (
+    <>
+      {advanced && (
+        <details class="gd-more">
+          <summary>{t('topo.setup.more')}</summary>
+          <div class="res-slider gd-res">
+            <div class="res-value">{t('run.voxels', { n: (Math.min(voxelTarget, dsetup.mode === 'light' ? TOPO_LIGHT_MAX_VOXELS : TOPO_MAX_VOXELS) / 1000).toLocaleString(lang) + 'k' })}</div>
+            <input type="range" min={0} max={1} step={0.005} value={sliderFromVoxels(voxelTarget)} aria-label={t('run.resolution')}
+              onInput={(e) => setVoxelTarget(voxelsFromSlider(+(e.target as HTMLInputElement).value))} />
+            <div class="res-ends"><span>{t('run.fastest')}</span><span>{t('run.most')}</span></div>
+          </div>
+          <TopoSetupPanel part="extra" advanced {...setupProps} />
+        </details>
+      )}
+      <div class="seg gd-speed" role="group" aria-label={t('topo.setup.speed')}>
+        {(['fast', 'accurate'] as Mode[]).map((m) => (
+          <button key={m} class={mode === m ? 'on' : ''} aria-pressed={mode === m} disabled={!!running} onClick={() => setMode(m)}>{t(`run.${m}` as Key)}</button>
+        ))}
+      </div>
+      {running ? (
+        <div class="progress">
+          <div>{studyNote ?? t(`stage.${running.stage}` as Key)}</div>
+          <div class="bar"><div style={{ width: `${Math.round(running.fraction * 100)}%` }} /></div>
+          <button onClick={() => setAskCancel(true)}>{t('run.cancel')}</button>
+        </div>
+      ) : runBtn}
+      {runError && <p class="error">{runError}</p>}
+      <small class="muted">{t('topo.note')}</small>
+    </>
+  );
+  const zonesSec = (
+    <section class={`gd-zones ${model ? '' : 'disabled'} ${activeSec === 'design' ? 'sec-on' : ''}`}>
+      <h2><StepIcon name="zones" n={5} />{t(advanced ? 'topo.setup.stepSpace' : 'topo.setup.stepZones')} <Info text={t('topo.setup.setupHelp')} /></h2>
+      <TopoSetupPanel part="zones" advanced={advanced} {...setupProps} />
+    </section>
+  );
+  /** "Topologieoptimierung": the same steps 1–4, then the zones and the goal; one optimised shape */
+  const topoPanel = (
+    <>
+      {!running && model && design && design.model === model && (
         <div class="row gd-open">
-          {design && design.model === model && (
-            <button class="secondary top" onClick={() => setScreen('design')}>{t('design.open')}<Icon name="forward" size={16} /></button>
-          )}
-          {study && study.model === model && (
-            <button class="secondary top" data-study-open onClick={() => { setStudySel((i) => (i >= 0 ? i : study.variants.findIndex((v) => v.state === 'done' && !!v.run))); setScreen('study'); }}>
-              {t('study.open')}<Icon name="forward" size={16} />
-            </button>
-          )}
+          <button class="secondary top" onClick={() => setScreen('design')}>{t('topo.open')}<Icon name="forward" size={16} /></button>
         </div>
       )}
-      {advChipEl}{modelSec}{materialSec}{supportsSec}{loadsSec}
-      <section class={`gd-zones ${model ? '' : 'disabled'} ${activeSec === 'design' ? 'sec-on' : ''}`}>
-        <h2><StepIcon name="zones" n={5} />{t(advanced ? 'gd.stepSpace' : 'gd.stepZones')} <Info text={t('gd.setupHelp')} /></h2>
-        <DesignSetupPanel part="zones" advanced={advanced} {...setupProps} />
-      </section>
+      {advChipEl}{modelSec}{materialSec}{supportsSec}{loadsSec}{zonesSec}
       <section class={`gd-goal ${model ? '' : 'disabled'}`}>
-        <h2><StepIcon name="goal" n={6} />{t('gd.stepGoal')} <Info text={t('design.help')} /></h2>
-        <div class="seg gd-mode" role="group" aria-label={t('design.goal')}>
-          {(['stiff', 'light'] as const).map((m) => (
-            <button key={m} class={dsetup.mode === m ? 'on' : ''} aria-pressed={dsetup.mode === m} data-gd-mode={m} disabled={!!running}
-              onClick={() => setDsetup((x) => ({ ...x, mode: m }))}>{t(`design.goal.${m}`)}</button>
-          ))}
-        </div>
-        <small class="muted">{t(`design.goalHelp.${dsetup.mode}`)}</small>
-        {studyOn && advanced ? (
-          <StudySetup params={{ ...studyParams, materials: studyParams.materials.length ? studyParams.materials : [material.id] }}
-            onChange={setStudyParams} materials={materials.map((m) => ({ id: m.id, name: matName(m) }))} disabled={!model || !!running} />
-        ) : dsetup.mode === 'stiff' ? (
+        <h2><StepIcon name="goal" n={6} />{t('topo.setup.stepGoal')} <Info text={t('topo.help')} /></h2>
+        {goalSeg}
+        {dsetup.mode === 'stiff' ? (
           <div class="res-slider">
-            <div class="res-value">{t('design.keep', { p: fmt(topoVol * 100, 0) })}</div>
-            <input type="range" min={0.1} max={0.9} step={0.05} value={topoVol} aria-label={t('design.keepLabel')}
+            <div class="res-value">{t('topo.keep', { p: fmt(topoVol * 100, 0) })}</div>
+            <input type="range" min={0.1} max={0.9} step={0.05} value={topoVol} aria-label={t('topo.keepLabel')}
               onInput={(e) => setTopoVol(+(e.target as HTMLInputElement).value)} />
-            <div class="res-ends"><span>{t('design.light')}</span><span>{t('design.stiff')}</span></div>
+            <div class="res-ends"><span>{t('topo.light')}</span><span>{t('topo.stiff')}</span></div>
           </div>
         ) : (
           <div class="gd-group gd-sf">
-            <span class="gd-label">{t('design.sfTarget')} <Info text={t('design.sfTargetHelp')} /></span>
-            <div class="seg" role="group" aria-label={t('design.sfTarget')}>
+            <span class="gd-label">{t('topo.sfTarget')} <Info text={t('topo.sfTargetHelp')} /></span>
+            <div class="seg" role="group" aria-label={t('topo.sfTarget')}>
               {[...new Set([1.5, 2, 3, dsetup.sfTarget])].sort((a, b) => a - b).map((v) => (
                 <button key={v} class={dsetup.sfTarget === v ? 'on' : ''} aria-pressed={dsetup.sfTarget === v} data-gd-sf={v} disabled={!!running}
                   onClick={() => setDsetup((x) => ({ ...x, sfTarget: v }))}>{fmt(v, v % 1 ? (v * 10) % 1 ? 2 : 1 : 0)}</button>
@@ -2338,49 +2390,52 @@ export function App() {
             </div>
           </div>
         )}
-        {advanced && (
-          <label class="check study-toggle">
-            <input type="checkbox" checked={studyOn} data-study-toggle disabled={!model || !!running} onChange={(e) => setStudyOn((e.target as HTMLInputElement).checked)} />
-            {t('study.toggle')} <Info text={t('study.toggleHelp')} />
-          </label>
-        )}
-        {advanced && (
-          <details class="gd-more">
-            <summary>{t('gd.more')}</summary>
-            <div class="res-slider gd-res">
-              <div class="res-value">{t('run.voxels', { n: (Math.min(voxelTarget, dsetup.mode === 'light' ? TOPO_LIGHT_MAX_VOXELS : TOPO_MAX_VOXELS) / 1000).toLocaleString(lang) + 'k' })}</div>
-              <input type="range" min={0} max={1} step={0.005} value={sliderFromVoxels(voxelTarget)} aria-label={t('run.resolution')}
-                onInput={(e) => setVoxelTarget(voxelsFromSlider(+(e.target as HTMLInputElement).value))} />
-              <div class="res-ends"><span>{t('run.fastest')}</span><span>{t('run.most')}</span></div>
-            </div>
-            <DesignSetupPanel part="extra" advanced {...setupProps} />
-          </details>
-        )}
-        <div class="seg gd-speed" role="group" aria-label={t('gd.speed')}>
-          {(['fast', 'accurate'] as Mode[]).map((m) => (
-            <button key={m} class={mode === m ? 'on' : ''} aria-pressed={mode === m} disabled={!!running} onClick={() => setMode(m)}>{t(`run.${m}` as Key)}</button>
-          ))}
+        {runBlock(<button class="primary" data-gd-run disabled={!model} onClick={() => optimize()}>{t('topo.run')}</button>)}
+      </section>
+      <div class="app-bridge">
+        <span>{t('app.bridgeTopoToGen')}</span>
+        <button class="link with-ic" data-to-gen disabled={!model || !!running} onClick={() => switchApp('gen')}>{t('app.toGen')}<Icon name="forward" size={14} /></button>
+      </div>
+    </>
+  );
+  /** "Generatives Design": the same steps 1–5, then goal and limits, then what varies; a gallery of proposals */
+  const genPanel = (
+    <>
+      {!running && model && study && study.model === model && (
+        <div class="row gd-open">
+          <button class="secondary top" data-study-open onClick={() => { setStudySel((i) => (i >= 0 ? i : study.variants.findIndex((v) => v.state === 'done' && !!v.run))); setScreen('study'); }}>
+            {t('gen.open')}<Icon name="forward" size={16} />
+          </button>
         </div>
-        {running ? (
-          <div class="progress">
-            <div>{studyNote ?? t(`stage.${running.stage}` as Key)}</div>
-            <div class="bar"><div style={{ width: `${Math.round(running.fraction * 100)}%` }} /></div>
-            <button onClick={() => setAskCancel(true)}>{t('run.cancel')}</button>
-          </div>
-        ) : studyOn && advanced ? (
-          <button class="primary" data-study-run disabled={!model || studyCount({ ...studyParams, materials: studyParams.materials.length ? studyParams.materials : [material.id] }) < 1}
-            onClick={() => void runStudy()}>{t('study.run')}</button>
+      )}
+      {advChipEl}{modelSec}{materialSec}{supportsSec}{loadsSec}{zonesSec}
+      <section class={`gd-goal ${model ? '' : 'disabled'}`}>
+        <h2><StepIcon name="goal" n={6} />{t('gen.stepGoal')} <Info text={t('topo.help')} /></h2>
+        {goalSeg}
+      </section>
+      <section class={`gen-vary ${model ? '' : 'disabled'}`}>
+        <h2><StepIcon name="vary" n={7} />{t('gen.stepVary')} <Info text={t('gen.toggleHelp')} /></h2>
+        {advanced ? (
+          <GenSetup params={genParams} onChange={setStudyParams} materials={materials.map((m) => ({ id: m.id, name: matName(m) }))} disabled={!model || !!running} />
         ) : (
-          <button class="primary" data-gd-run disabled={!model} onClick={() => optimize()}>{t('design.run')}</button>
+          <div class="gd-group gen-count">
+            <span class="gd-label">{t('gen.count')}</span>
+            <div class="seg" role="group" aria-label={t('gen.count')}>
+              {[3, 4, 5, 6].map((n) => (
+                <button key={n} class={genN === n ? 'on' : ''} aria-pressed={genN === n} data-gen-n={n} disabled={!!running} onClick={() => setGenN(n)}>{n}</button>
+              ))}
+            </div>
+            <small class="muted">{t(`gen.countHelp.${dsetup.mode}`, { list: essentialValues(dsetup.mode, genN).map((v) => (dsetup.mode === 'stiff' ? `${fmt(v * 100, 0)} %` : v.toLocaleString(lang))).join(' · ') })}</small>
+          </div>
         )}
-        {runError && <p class="error">{runError}</p>}
-        <small class="muted">{t('design.note')}</small>
+        {runBlock(<button class="primary" data-study-run disabled={!model || (advanced && genCount(genParams) < 1)} onClick={() => void runStudy()}>{t('gen.run')}</button>)}
+        <p class="muted small gen-limits" data-gen-limits>{t('gen.limits')}</p>
       </section>
     </>
   );
 
   return (
-    <div class={`app ${advanced ? 'advanced' : 'essential'} ${gd ? 'prog-gd' : 'prog-check'} ${dark ? 'dark' : ''}`}>
+    <div class={`app ${advanced ? 'advanced' : 'essential'} prog-${app ?? 'check'} ${dark ? 'dark' : ''}`}>
       <header>
         <div class="brand">
           <span class="logo" aria-hidden="true">
@@ -2389,7 +2444,7 @@ export function App() {
           <h1>{t('app.title')}</h1>
           {app && (
             <button class="app-pill" data-app-pill={app} onClick={() => setApp(null)} title={t('app.switch')}>
-              <Icon name={gd ? 'shape' : 'run'} size={16} />{t(gd ? 'app.gd' : 'app.check')}<Icon name="chevron" size={14} />
+              <Icon name={APP_ICON[app]} size={16} />{t(`app.${app}`)}<Icon name="chevron" size={14} />
             </button>
           )}
         </div>
@@ -2417,12 +2472,12 @@ export function App() {
           <h2>{t('app.chooseTitle')}</h2>
           {model && <p class="muted">{t('app.keepsModel', { name: model.name })}</p>}
           <div class="start-cards">
-            {(['check', 'gd'] as AppKind[]).map((k) => (
+            {APPS.map((k) => (
               <button key={k} class={`start-card sc-${k}`} data-app={k} onClick={() => { switchApp(k); setApp(k); }}>
-                <span class="start-ic"><Icon name={k === 'gd' ? 'shape' : 'run'} size={30} /></span>
-                <strong>{t(k === 'gd' ? 'app.gd' : 'app.check')}</strong>
-                <span>{t(k === 'gd' ? 'app.gdText' : 'app.checkText')}</span>
-                <small class="muted">{t(k === 'gd' ? 'app.gdSteps' : 'app.checkSteps')}</small>
+                <span class="start-ic"><Icon name={APP_ICON[k]} size={30} /></span>
+                <strong>{t(`app.${k}`)}</strong>
+                <span>{t(`app.${k}Text`)}</span>
+                <small class="muted">{t(`app.${k}Steps`)}</small>
               </button>
             ))}
           </div>
@@ -2456,18 +2511,18 @@ export function App() {
               onSave={saveResult}
               onCsv={saveCsv}
               bridge={origin && model !== origin.model
-                ? { text: t('app.bridgeBack'), label: t('app.backToGd'), act: backToDesign }
-                : { text: t('app.bridgeToGd'), label: t('app.toGd'), act: () => switchApp('gd') }}
+                ? { text: t('app.bridgeBack'), label: t(origin.app === 'gen' ? 'app.backToGen' : 'app.backToTopo'), act: backToDesign }
+                : { text: t('app.bridgeToDesign'), label: t('app.toTopo'), act: () => switchApp('topo') }}
             />
-          ) : gd && screen === 'design' && design ? (
-            <DesignPanel design={design.res} target={design.volume} mode={design.mode} sfTarget={design.sfTarget} check={design.check}
+          ) : gd && screen === 'design' && shownRun ? (
+            <TopoResultPanel design={shownRun.res} target={shownRun.volume} mode={shownRun.mode} sfTarget={shownRun.sfTarget} check={shownRun.check}
               showPart={showPart} onShowPart={setShowPart}
-              onStl={saveDesignStl} on3mf={() => void saveDesign3mf()} onBack={() => setScreen(fromStudy && study ? 'study' : 'edit')} onVerify={design.model === model ? verifyDesign : null}
-              onRetarget={design.model === model && !running ? retargetDesign : null} />
-          ) : gd && screen === 'study' && study ? (
-            <StudyPanel cards={study.variants} selected={studySel} onSelect={setStudySel} onOpen={(i) => void openVariant(i)}
+              onStl={saveDesignStl} on3mf={() => void saveDesign3mf()} onBack={() => setScreen(gen && study ? 'study' : 'edit')} onVerify={shownRun.model === model ? verifyDesign : null}
+              onRetarget={!gen && shownRun.model === model && !running ? retargetDesign : null} />
+          ) : gen && screen === 'study' && study ? (
+            <GenGallery cards={study.variants} selected={studySel} onSelect={setStudySel} onOpen={(i) => void openVariant(i)}
               onBack={() => setScreen('edit')} onResume={study.model === model && !running ? () => void runStudy(true) : null} />
-          ) : gd ? gdPanel : checkPanel}
+          ) : gen ? genPanel : gd ? topoPanel : checkPanel}
         </aside>
 
         <div class="stage">
@@ -2502,7 +2557,7 @@ export function App() {
               isPrintable={(id) => printable(materials.find((m) => m.id === id) ?? material)}
               printed={printed} setPrinted={setPrinted} setPrintVec={setPrintVec} circleD={circleD} setCircleD={setCircleD}
               mode={mode} setMode={setMode} onRun={requestRun}
-              verdict={guideVerdict} onEdit={() => setScreen('edit')} onOptimize={() => switchApp('gd')}
+              verdict={guideVerdict} onEdit={() => setScreen('edit')} onOptimize={() => switchApp('topo')}
               viewFrom={(d) => viewer.current?.viewFrom(d)} onInset={(px) => viewer.current?.setInsetRight(px)} />
           )}
         </div>

@@ -4,7 +4,7 @@ import { DEFAULT_LIMITS } from '../src/core/evaluate';
 import { DEFAULT_MATERIALS } from '../src/core/materials';
 import { evaluateScenario } from '../src/core/whatif';
 import { decodeProject, encodeProject, migrateStudy, packBinary, ProjectError, unpackBinary, type ProjectData, type ProjectVariant } from '../src/app/project';
-import { quantize } from '../src/core/gd/study';
+import { quantize } from '../src/core/gen/variants';
 import { beam, facesWithNormal } from './helpers';
 
 describe('project file', () => {

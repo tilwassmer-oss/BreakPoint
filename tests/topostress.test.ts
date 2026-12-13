@@ -5,9 +5,9 @@
 import { describe, expect, it } from 'vitest';
 import { buildHierarchy, buildLevel, solvePCG, reweightHierarchy, type Level } from '../src/core/fem';
 import { buildHex8 } from '../src/core/hex8';
-import { compliances, makeChain, optimizeTopology } from '../src/core/topopt';
-import { centreStress, raghava, stressPNorm, type StressSpec } from '../src/core/gd/stress';
-import { TAG_DESIGN, TAG_KEEP, TAG_VOID } from '../src/core/gd/pipeline';
+import { compliances, makeChain, optimizeTopology } from '../src/core/topo/optimize';
+import { centreStress, raghava, stressPNorm, type StressSpec } from '../src/core/topo/stress';
+import { TAG_DESIGN, TAG_KEEP, TAG_VOID } from '../src/core/topo/pipeline';
 import { equivalentStress } from '../src/core/tensor';
 
 /** cantilever nx × ny × nz (h = 1, E = 1): face x = 0 fixed, line load −y at x = nx, y = 0 (as in gd.test.ts) */

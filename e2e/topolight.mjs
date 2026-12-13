@@ -14,7 +14,7 @@ const errors = [];
 page.on('pageerror', (e) => errors.push(String(e)));
 page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
 page.on('dialog', (d) => d.accept());
-await page.goto(new URL('?app=gd', url).href);
+await page.goto(new URL('?app=topo', url).href);
 await page.getByRole('button', { name: 'Advanced' }).click();
 await page.getByText('Beispiel laden').click();
 await page.waitForTimeout(400);

@@ -5,8 +5,8 @@
 import { describe, expect, it } from 'vitest';
 import { buildHierarchy, buildLevel, type Level } from '../src/core/fem';
 import { buildHex8 } from '../src/core/hex8';
-import { compliances, makeChain, optimizeTopology } from '../src/core/topopt';
-import { ConeFilter, TAG_DESIGN, TAG_KEEP, TAG_VOID } from '../src/core/gd/pipeline';
+import { compliances, makeChain, optimizeTopology } from '../src/core/topo/optimize';
+import { ConeFilter, TAG_DESIGN, TAG_KEEP, TAG_VOID } from '../src/core/topo/pipeline';
 
 /** cantilever nx × ny × nz (h = 1, E = 1): face x = 0 fixed, line load −y at x = nx, y = 0 (as top3d) */
 export function cantilever(nx: number, ny: number, nz: number, fill?: Float64Array) {

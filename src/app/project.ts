@@ -12,9 +12,9 @@ import type { LoadKind } from '../core/loads';
 import type { Vec3 } from '../core/mesh';
 import type { BedKey, SupportType } from '../core/supports';
 import type { PublicResult } from '../worker/analysis.worker';
-import { migrateDesignSetup, type DesignSetup } from '../core/gd/setup';
+import { migrateTopoSetup, type TopoSetup } from '../core/topo/setup';
 import type { TopologyResult } from '../core/analysis';
-import type { VariantParams } from '../core/gd/study';
+import type { VariantParams } from '../core/gen/variants';
 
 /**
  * 2: generative design set-up (`designSetup`); files of version 1 open with the default set-up (mode A).
@@ -59,7 +59,7 @@ export interface ProjectData {
     buckling?: boolean;
   };
   /** generative design set-up (absent before version 2: default, mode A with the automatic keep zone) */
-  designSetup?: DesignSetup;
+  designSetup?: TopoSetup;
   /** variant study (from version 3) */
   study?: ProjectVariant[];
   result: PublicResult | null;
@@ -249,7 +249,7 @@ export async function decodeProject(bytes: Uint8Array): Promise<ProjectData> {
     })),
     loads: (doc.loads ?? []).map((l) => ({ ...l, triangles: Array.from(l.triangles) })),
     settings: doc.settings,
-    designSetup: migrateDesignSetup(doc.designSetup),
+    designSetup: migrateTopoSetup(doc.designSetup),
     study: migrateStudy(doc.study),
     result: doc.result ?? null,
   };

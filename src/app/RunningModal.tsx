@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import type { AnalysisInput, RunProgressInfo } from '../core/analysis';
-import type { TopoOptions, TopoProgress } from '../core/topopt';
+import type { TopoOptions, TopoProgress } from '../core/topo/optimize';
 import { fmt, t, type Key } from '../i18n';
 import { fmtForce, type ForceUnit } from './ResultScreen';
 

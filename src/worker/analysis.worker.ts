@@ -1,8 +1,8 @@
 /// <reference lib="webworker" />
 import { AnalysisError, runAnalysis, runTopology, type AnalysisInput, type AnalysisResult, type RunProgressInfo, type TopologyResult } from '../core/analysis';
-import { voxelSurface, type TopoOptions } from '../core/topopt';
-import { exactDesign } from '../core/gd/geometry';
-import { TAG_KEEP } from '../core/gd/pipeline';
+import { voxelSurface, type TopoOptions } from '../core/topo/optimize';
+import { exactDesign } from '../core/topo/geometry';
+import { TAG_KEEP } from '../core/topo/pipeline';
 import { loadManifold } from './manifold';
 import { createPool, ParallelError } from './pool';
 

@@ -1,15 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { dequantize, paretoFront, quantize, STUDY_MAX, studyCount, studyVariants } from '../src/core/gd/study';
+import { dequantize, paretoFront, quantize, GEN_MAX, genCount, genVariants, essentialValues } from '../src/core/gen/variants';
 
-describe('GD v2 study: variants, Pareto front, stored densities', () => {
+describe('Generative design: variants, Pareto front, stored densities', () => {
   it('combines values × rMin × material, at most 12', () => {
-    const v = studyVariants({ mode: 'stiff', values: [0.5, 0.15, 0.25], rMins: [null, 2], materials: ['pla'] });
+    const v = genVariants({ mode: 'stiff', values: [0.5, 0.15, 0.25], rMins: [null, 2], materials: ['pla'] });
     expect(v.length).toBe(6);
     expect(v.map((x) => x.value)).toEqual([0.15, 0.25, 0.5, 0.15, 0.25, 0.5]);
     expect(v[3].rMin).toBe(2);
     const big = { mode: 'light' as const, values: [1.5, 2, 3], rMins: [null, 2], materials: ['a', 'b', 'c'] };
-    expect(studyCount(big)).toBe(18);
-    expect(studyVariants(big).length).toBe(STUDY_MAX);
+    expect(genCount(big)).toBe(18);
+    expect(genVariants(big).length).toBe(GEN_MAX);
   });
 
   it('marks the variants no other beats in mass and safety', () => {
@@ -29,5 +29,11 @@ describe('GD v2 study: variants, Pareto front, stored densities', () => {
     const back = dequantize(quantize(r));
     for (let i = 0; i < r.length; i++) expect(Math.abs(back[i] - r[i])).toBeLessThanOrEqual(1 / 510 + 1e-9);
     expect(quantize([-1, 2])).toEqual(Uint8Array.of(0, 255));
+  });
+  it('spreads the Essential proposals evenly over the goal range', () => {
+    expect(essentialValues('stiff', 3)).toEqual([0.15, 0.32, 0.5]);
+    expect(essentialValues('stiff', 6)).toEqual([0.15, 0.22, 0.29, 0.36, 0.43, 0.5]);
+    expect(essentialValues('light', 4)).toEqual([1.5, 2, 2.5, 3]);
+    for (const n of [3, 4, 5, 6]) expect(genCount({ mode: 'stiff', values: essentialValues('stiff', n), rMins: [null], materials: ['pla'] })).toBe(n);
   });
 });

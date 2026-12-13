@@ -12,7 +12,7 @@ export type AvoidShape =
   | { kind: 'box'; center: Vec3; size: Vec3; /** rotation as Euler angles XYZ, radians */ rot?: Vec3 }
   | { kind: 'cyl'; center: Vec3; radius: number; height: number; rot?: Vec3 };
 
-export interface DesignSetup {
+export interface TopoSetup {
   /** objective: A 'stiff' (stiffest part for a share of material), B 'light' (least material for a safety factor) */
   mode: 'stiff' | 'light';
   /** share of the material of the design space (mode A) */
@@ -40,7 +40,7 @@ export interface DesignSetup {
   symmetry: [boolean, boolean, boolean];
 }
 
-export function defaultDesignSetup(volume = 0.4): DesignSetup {
+export function defaultTopoSetup(volume = 0.4): TopoSetup {
   return {
     mode: 'stiff', volume, sfTarget: 2, rMin: null, weights: [],
     space: { kind: 'part' },
@@ -51,12 +51,12 @@ export function defaultDesignSetup(volume = 0.4): DesignSetup {
 }
 
 /** a set-up read from a file: missing or broken fields get their defaults (old projects: mode A, auto keep only) */
-export function migrateDesignSetup(raw: unknown, volume?: number): DesignSetup {
-  const d = defaultDesignSetup(volume);
+export function migrateTopoSetup(raw: unknown, volume?: number): TopoSetup {
+  const d = defaultTopoSetup(volume);
   if (!raw || typeof raw !== 'object') return d;
-  const r = raw as Partial<DesignSetup>;
+  const r = raw as Partial<TopoSetup>;
   const num = (v: unknown, lo: number, hi: number, def: number) => (typeof v === 'number' && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : def);
-  const out: DesignSetup = {
+  const out: TopoSetup = {
     ...d,
     mode: r.mode === 'light' ? 'light' : 'stiff',
     volume: num(r.volume, 0.05, 0.95, d.volume),
@@ -65,10 +65,10 @@ export function migrateDesignSetup(raw: unknown, volume?: number): DesignSetup {
     weights: Array.isArray(r.weights) ? r.weights.map((w) => num(w, 0, 100, 1)) : [],
     symmetry: Array.isArray(r.symmetry) && r.symmetry.length === 3 ? (r.symmetry.map(Boolean) as [boolean, boolean, boolean]) : d.symmetry,
   };
-  const s = r.space as DesignSetup['space'] | undefined;
+  const s = r.space as TopoSetup['space'] | undefined;
   if (s?.kind === 'box') out.space = { kind: 'box', offset: num(s.offset, 0, 1e4, 5) };
   else if (s?.kind === 'body' && s.mesh?.positions && s.mesh.indices) out.space = { kind: 'body', name: String(s.name ?? ''), mesh: s.mesh };
-  const k = r.keep as Partial<DesignSetup['keep']> | undefined;
+  const k = r.keep as Partial<TopoSetup['keep']> | undefined;
   if (k) {
     out.keep = {
       auto: k.auto !== false,
@@ -77,7 +77,7 @@ export function migrateDesignSetup(raw: unknown, volume?: number): DesignSetup {
       surface: !!k.surface,
     };
   }
-  const a = r.avoid as Partial<DesignSetup['avoid']> | undefined;
+  const a = r.avoid as Partial<TopoSetup['avoid']> | undefined;
   if (a) {
     out.avoid = {
       shapes: Array.isArray(a.shapes) ? a.shapes.filter((x) => x && (x.kind === 'box' || x.kind === 'cyl')) : [],
@@ -88,13 +88,13 @@ export function migrateDesignSetup(raw: unknown, volume?: number): DesignSetup {
 }
 
 /** is the set-up anything but the stage-1 default (then the extended path is used) */
-export function setupIsDefault(s: DesignSetup): boolean {
+export function setupIsDefault(s: TopoSetup): boolean {
   return s.space.kind === 'part' && s.keep.auto && s.keep.autoThickness == null && !s.keep.faces.length && !s.keep.surface
     && !s.avoid.shapes.length && !s.avoid.bodies.length && !s.symmetry.some(Boolean);
 }
 
 /** the mesh that bounds the design space (null: the part itself) */
-export function designSpaceMesh(part: TriMesh, s: DesignSetup): TriMesh | null {
+export function designSpaceMesh(part: TriMesh, s: TopoSetup): TriMesh | null {
   if (s.space.kind === 'box') {
     const bb = meshBBox(part), o = s.space.offset;
     return boxMesh([bb.min[0] - o, bb.min[1] - o, bb.min[2] - o], [bb.max[0] + o, bb.max[1] + o, bb.max[2] + o]);
@@ -186,7 +186,7 @@ export interface TagResult {
 }
 
 /** element tags for the set-up (tag 3 wins over tag 2) */
-export function computeTags(inp: TagInput, s: DesignSetup): TagResult {
+export function computeTags(inp: TagInput, s: TopoSetup): TagResult {
   const { grid, elCell, elNodes, keepNodes, partOcc, part } = inp;
   const { nx, ny, h, origin } = grid;
   const n = elCell.length;

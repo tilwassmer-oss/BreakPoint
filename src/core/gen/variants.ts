@@ -3,12 +3,12 @@
  * against safety factor, and the compact density format of a stored variant.
  */
 
-export const STUDY_MAX = 12;
+export const GEN_MAX = 12;
 /** parameter lists offered (spec v2 §5) */
-export const STUDY_VOLUMES = [0.15, 0.25, 0.35, 0.5];
-export const STUDY_SFS = [1.5, 2, 3];
+export const GEN_VOLUMES = [0.15, 0.25, 0.35, 0.5];
+export const GEN_SFS = [1.5, 2, 3];
 
-export interface StudyParams {
+export interface GenParams {
   mode: 'stiff' | 'light';
   /** mode A: shares of material; mode B: safety factors */
   values: number[];
@@ -26,20 +26,27 @@ export interface VariantParams {
   material: string;
 }
 
-/** all combinations, at most STUDY_MAX (the first ones in the order value × rMin × material) */
-export function studyVariants(p: StudyParams): VariantParams[] {
+/** all combinations, at most GEN_MAX (the first ones in the order value × rMin × material) */
+export function genVariants(p: GenParams): VariantParams[] {
   const out: VariantParams[] = [];
   const values = [...new Set(p.values)].sort((a, b) => a - b);
   const rMins = [...new Set(p.rMins)];
   const mats = [...new Set(p.materials)];
   for (const material of mats) for (const rMin of rMins) for (const value of values) {
-    if (out.length < STUDY_MAX) out.push({ mode: p.mode, value, rMin, material });
+    if (out.length < GEN_MAX) out.push({ mode: p.mode, value, rMin, material });
   }
   return out;
 }
 
+/** Essential generative design: n proposals with the goal's value spread evenly over a sensible range
+ *  (stiff: share of material 15–50 %, light: safety factor 1.5–3), rounded to two decimals */
+export function essentialValues(mode: 'stiff' | 'light', n: number): number[] {
+  const [a, b] = mode === 'stiff' ? [0.15, 0.5] : [1.5, 3];
+  return Array.from({ length: n }, (_, i) => Math.round((a + ((b - a) * i) / Math.max(1, n - 1)) * 100) / 100);
+}
+
 /** number of combinations before the cap */
-export function studyCount(p: StudyParams): number {
+export function genCount(p: GenParams): number {
   return new Set(p.values).size * new Set(p.rMins).size * new Set(p.materials).size;
 }
 

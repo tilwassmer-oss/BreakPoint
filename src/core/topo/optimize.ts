@@ -21,13 +21,13 @@
  * The self weight is not part of the objective (it would depend on the design); the result is checked by the
  * normal analysis.
  */
-import { reweightHierarchy, solvePCG, type Level } from './fem';
-import type { Vec3 } from './mesh';
-import { MMA } from './gd/mma';
-import { stressPNorm, type StressSpec } from './gd/stress';
-import { symmetrize, type DesignSetup } from './gd/setup';
-import { isoSurface, taubin } from './gd/geometry';
-import { Chain, ConeFilter, FixTags, GaussFilter, Heaviside, TAG_DESIGN, TAG_KEEP, TAG_VOID, type Stage } from './gd/pipeline';
+import { reweightHierarchy, solvePCG, type Level } from '../fem';
+import type { Vec3 } from '../mesh';
+import { MMA } from './mma';
+import { stressPNorm, type StressSpec } from './stress';
+import { symmetrize, type TopoSetup } from './setup';
+import { isoSurface, taubin } from './geometry';
+import { Chain, ConeFilter, FixTags, GaussFilter, Heaviside, TAG_DESIGN, TAG_KEEP, TAG_VOID, type Stage } from './pipeline';
 
 export interface TopoOptions {
   /** objective: 'stiff' = mode A (maximum stiffness for a share of the material), 'light' = mode B (least
@@ -48,7 +48,7 @@ export interface TopoOptions {
   /** update rule (default 'mma'; 'oc' = optimality criteria, fallback) */
   optimizer?: 'mma' | 'oc';
   /** design set-up (gd/setup.ts): design space, keep and keep-free zones, symmetry, weights; used by runTopology */
-  setup?: DesignSetup;
+  setup?: TopoSetup;
   /** density filter (default 'gauss'; 'cone' = linear hat of radius rMin as in top3d) */
   filter?: 'gauss' | 'cone';
   /** Heaviside projection with continuation of β (default true) */

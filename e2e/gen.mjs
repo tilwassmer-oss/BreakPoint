@@ -1,4 +1,4 @@
-// End-to-end test of the variant study: node e2e/study.mjs [url] [screenshotDir]
+// End-to-end test of the generative design (variant study): node e2e/gen.mjs [url] [screenshotDir]
 // Example bracket, coarse grid; two variants (25 % and 35 % material), gallery, open a variant, project round trip.
 import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
@@ -14,7 +14,7 @@ const errors = [];
 page.on('pageerror', (e) => errors.push(String(e)));
 page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
 page.on('dialog', (d) => d.accept());
-await page.goto(new URL('?app=gd', url).href);
+await page.goto(new URL('?app=gen', url).href);
 await page.getByRole('button', { name: 'Advanced' }).click();
 await page.getByText('Beispiel laden').click();
 await page.waitForTimeout(400);
@@ -37,7 +37,7 @@ await page.locator('.gd-res input[type=range]').evaluate((el) => {
   el.dispatchEvent(new Event('input', { bubbles: true }));
 });
 const res = {};
-await page.locator('[data-study-toggle]').check();
+// Advanced generative design: the parameter lists are shown directly (step 7)
 res.count = await page.locator('[data-study-count]').getAttribute('data-study-count');
 res.chips = await page.locator('.study-chip').allInnerTexts();
 await page.locator('.study-setup').scrollIntoViewIfNeeded();
@@ -68,10 +68,11 @@ res.linkInEdit = (await page.locator('[data-study-open]').count()) === 1;
 const [dl] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Projekt speichern' }).first().click()]);
 const file = await dl.path();
 res.fileKB = Math.round(require('node:fs').statSync(file).size / 1024);
-await page.reload();
-await page.getByRole('button', { name: 'Advanced' }).click().catch(() => {});
+// opened in the strength check: a project with a study switches to the generative design
+await page.goto(new URL('?app=check', url).href);
 await page.locator('input[type=file]').first().setInputFiles({ name: 'bracket.breakpoint', mimeType: 'application/octet-stream', buffer: require('node:fs').readFileSync(file) });
 await page.waitForTimeout(1500);
+res.openedIn = await page.locator('[data-app-pill]').getAttribute('data-app-pill');
 await page.locator('[data-study-open]').click();
 res.reopenCards = await page.locator('[data-study-card]').count();
 await page.locator('.study-card-btn:not([disabled])').first().click();
