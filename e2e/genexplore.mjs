@@ -34,6 +34,19 @@ await page.getByRole('button', { name: /Fläche/ }).first().click();
 await clickAt([55, 10, 40], [0.6, -1, 0.7]); // arm top
 await page.getByLabel('Betrag', { exact: true }).nth(0).fill('5');
 const res = {};
+let printed = false;
+// a study runs its proposals one after the other: idle = no running dialog for 8 s in a row
+const waitIdle = async (max) => {
+  const end = Date.now() + max;
+  let quiet = 0;
+  while (Date.now() < end) {
+    quiet = (await page.locator('.run-modal-backdrop').count()) ? 0 : quiet + 1;
+    if (quiet >= 8) return;
+    await page.waitForTimeout(1000);
+  }
+  throw new Error('study did not finish');
+};
+process.on('exit', () => { if (!printed) console.log('PARTIAL', res, errors); });
 // further settings: coarse resolution, overhang filter – printed lying on the wall face, growing towards +X
 // (built upright, +Z, the long arm would overhang)
 await page.locator('.gd-more > summary').click();
@@ -63,7 +76,9 @@ await page.locator('.gen-vary').scrollIntoViewIfNeeded();
 await page.screenshot({ path: `${out}/genx-setup.png` });
 const t0 = Date.now();
 await page.locator('[data-study-run]').click();
-await page.locator('.study-panel').waitFor({ timeout: 3600000 });
+await page.locator('[data-run-note]').waitFor({ timeout: 60000 });
+await waitIdle(3600000);
+await page.locator('.study-panel').waitFor({ timeout: 60000 });
 res.seconds = Math.round((Date.now() - t0) / 1000);
 await page.waitForTimeout(800);
 res.cards = await page.locator('[data-study-card]').count();
@@ -98,7 +113,8 @@ await page.locator('[data-gen-cont-value]').dispatchEvent('change');
 const t1 = Date.now();
 await page.locator('[data-gen-cont-run]').click();
 await page.locator('[data-run-note]').waitFor({ timeout: 60000 });
-await page.locator('.study-panel').waitFor({ timeout: 1800000 });
+await waitIdle(1800000);
+await page.locator('.study-panel').waitFor({ timeout: 60000 });
 res.continueSeconds = Math.round((Date.now() - t1) / 1000);
 await page.waitForTimeout(800);
 if (await page.locator('[data-gen-all]').count() && (await page.locator('[data-gen-all]').innerText()).includes('Alle')) await page.locator('[data-gen-all]').click();
@@ -126,5 +142,6 @@ await page.locator('[data-study-open]').click();
 await page.waitForTimeout(500);
 res.reopenGroups = await page.locator('[data-gen-groups]').getAttribute('data-gen-groups').catch(() => null);
 res.noErrors = errors.length === 0;
+printed = true;
 console.log(res, errors);
 await browser.close();
