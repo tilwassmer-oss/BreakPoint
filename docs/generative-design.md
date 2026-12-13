@@ -180,7 +180,9 @@ coarsest level, refreshed every iteration, is below 1 %.
 | Stop on a compliance plateau (0.1 % over 10 iterations at β = 16) | 150 → 118 design iterations |
 | **Together** (Node, same machine, back to back) | **144 s → 75 s (1.9×)**, stiffness 0.5092 → 0.5063 (−0.6 %) |
 
-BROWSER_ROW
+**Browser** (headless Chromium in the CI container, `e2e/topo.mjs`, bracket, 35 496 voxels, 30 %, "Schnell"):
+**436 s → 254 s (1.7×)**, stiffness 63 % in both, 150 (cap) → 140 iterations (converged). The study in
+`e2e/genexplore.mjs` before / after: see the final report.
 
 **Not changed, and why.**
 

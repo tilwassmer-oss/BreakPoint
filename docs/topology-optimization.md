@@ -330,7 +330,8 @@ voxelisation, iso surface, Boolean and the automatic check.
 
 | Case | Voxels | Time |
 |---|---|---|
-| Mode A, "Schnell" (150 iterations) | about 25 000 | about 6.5 min, check included |
+| Mode A, "Schnell" (150 iterations) | about 25 000 | about 6.5 min, check included (before the solver changes) |
+| Mode A, "Schnell", after the solver changes (`e2e/topo.mjs`) | 35 496 | 254 s for the shape (was 436 s), 140 iterations, converged |
 | Mode B, "Schnell" | about 35 000 | about 11 min, check included |
 | Study, 2 variants (25 / 35 %), mode A, "Schnell", resolution slider at 0.1 | – | about 9.5 min for both, checks included |
 
