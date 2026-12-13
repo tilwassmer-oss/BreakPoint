@@ -143,16 +143,16 @@ describe('GD v2 set-up: project file and migration', () => {
       keep: { auto: true, autoThickness: 2, faces: [{ triangles: [1, 2, 3], thickness: 1.5 }], surface: true },
       avoid: { shapes: [{ kind: 'cyl', center: [20, 3, 6], radius: 2, height: 10, rot: [Math.PI / 2, 0, 0] }], bodies: [{ name: 'bolt', mesh: boxMesh([0, 0, 0], [1, 1, 1]) }] },
     });
-    const q = await decodeProject(await encodeProject({ ...base, designSetup: ds }));
-    expect(q.designSetup).toEqual(ds);
+    const q = await decodeProject(await encodeProject({ ...base, topoSetup: ds }));
+    expect(q.topoSetup).toEqual(ds);
   });
 
   it('opens a stage-1 project (version 1) in mode A', async () => {
     const doc = { format: 'breakpoint', version: 1, ...base, supports: base.supports.map((s) => ({ ...s, triangles: Int32Array.from(s.triangles) })), loads: base.loads.map((l) => ({ ...l, triangles: Int32Array.from(l.triangles) })) };
     const gz = new Uint8Array(await new Response(new Blob([packBinary(doc) as BlobPart]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer());
     const q = await decodeProject(gz);
-    expect(q.designSetup).toEqual(defaultTopoSetup());
-    const r = runTopology({ ...inp, mesh: q.mesh }, { volume: q.designSetup!.volume, maxIter: 20, setup: q.designSetup }, () => {});
+    expect(q.topoSetup).toEqual(defaultTopoSetup());
+    const r = runTopology({ ...inp, mesh: q.mesh }, { volume: q.topoSetup!.volume, maxIter: 20, setup: q.topoSetup }, () => {});
     expect(r.method.optimizer).toBe('mma');
     expect(Math.abs(r.volume - 0.4)).toBeLessThan(0.01);
   });

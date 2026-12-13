@@ -38,6 +38,8 @@ export interface TopoSetup {
   avoid: { shapes: AvoidShape[]; bodies: { name: string; mesh: TriMesh }[] };
   /** mirror planes through the centre of the design space, normal along x / y / z */
   symmetry: [boolean, boolean, boolean];
+  /** printable without supports: build direction (axis, +1 / −1); members lean at most 45° (Langelaar filter) */
+  overhang?: { axis: 0 | 1 | 2; up: 1 | -1 } | null;
 }
 
 export function defaultTopoSetup(volume = 0.4): TopoSetup {
@@ -65,6 +67,8 @@ export function migrateTopoSetup(raw: unknown, volume?: number): TopoSetup {
     weights: Array.isArray(r.weights) ? r.weights.map((w) => num(w, 0, 100, 1)) : [],
     symmetry: Array.isArray(r.symmetry) && r.symmetry.length === 3 ? (r.symmetry.map(Boolean) as [boolean, boolean, boolean]) : d.symmetry,
   };
+  const o = r.overhang as Record<string, unknown> | null | undefined;
+  if (o && (o.axis === 0 || o.axis === 1 || o.axis === 2) && (o.up === 1 || o.up === -1)) out.overhang = { axis: o.axis, up: o.up };
   const s = r.space as TopoSetup['space'] | undefined;
   if (s?.kind === 'box') out.space = { kind: 'box', offset: num(s.offset, 0, 1e4, 5) };
   else if (s?.kind === 'body' && s.mesh?.positions && s.mesh.indices) out.space = { kind: 'body', name: String(s.name ?? ''), mesh: s.mesh };
@@ -90,7 +94,7 @@ export function migrateTopoSetup(raw: unknown, volume?: number): TopoSetup {
 /** is the set-up anything but the stage-1 default (then the extended path is used) */
 export function setupIsDefault(s: TopoSetup): boolean {
   return s.space.kind === 'part' && s.keep.auto && s.keep.autoThickness == null && !s.keep.faces.length && !s.keep.surface
-    && !s.avoid.shapes.length && !s.avoid.bodies.length && !s.symmetry.some(Boolean);
+    && !s.avoid.shapes.length && !s.avoid.bodies.length && !s.symmetry.some(Boolean) && !s.overhang;
 }
 
 /** the mesh that bounds the design space (null: the part itself) */

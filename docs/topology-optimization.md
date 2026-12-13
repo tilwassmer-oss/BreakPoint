@@ -6,8 +6,8 @@ Developer documentation for the shape optimisation in BreakPoint (program "Topol
 The program "Generatives Design" builds on this core (many runs, gallery): `docs/generative-design.md`.
 Both programs use the same core; nothing of the physics is duplicated.
 
-Out of scope in v2: manufacturing constraints (overhang, print direction, milling), self weight, non-linearity and
-buckling in the optimisation, and B-rep output. The result of every optimisation is checked by the normal
+Out of scope in v2: manufacturing constraints other than the optional overhang filter (§3a; no wall thickness,
+no milling), self weight, non-linearity and buckling in the optimisation, and B-rep output. The result of every optimisation is checked by the normal
 analysis, which does include the print direction, layer adhesion and (optionally) buckling.
 
 ## 1. Design variables and domain
@@ -38,7 +38,7 @@ E(ρ̄) = E₀ · (E_min + (1 − E_min) · ρ̄³),   E_min = 1e-6
 ## 3. Density pipeline
 
 ```
-x → F (Gauss filter) → x̃ → H (Heaviside) → x̂ → [slot for a manufacturing filter] → Fix (tags 2/3) → ρ̄
+x → F (Gauss filter) → x̃ → H (Heaviside) → x̂ → [O (overhang filter, optional)] → Fix (tags 2/3) → ρ̄
 ```
 
 Each stage implements `forward(in)` and `backward(dOut)`, the chain rule. The stages are chained in
@@ -67,6 +67,58 @@ x̂ = [tanh(βη) + tanh(β(x̃ − η))] / [tanh(βη) + tanh(β(1 − η))],  
 
 **Volume-preserving threshold (mode A).** A short run can end before the volume has settled after the last
 β step. In that case η is moved by bisection so that the final design meets `V_f` exactly.
+
+### 3a. Overhang filter (`OverhangFilter` in `topo/pipeline.ts`, Langelaar 2016)
+
+Optional AM filter, switched on in the set-up ("Überhänge begrenzen", direction ±X/±Y/±Z; default the print
+direction of the check). It goes after the projection and before the tags, so keep zones stay solid even where
+they overhang.
+
+- Layers are numbered from the build plate along the build direction; the lowest layer is on the plate.
+- Each element has up to 5 supports in the layer below: the element directly under it and its 4 edge neighbours
+  in that layer (45° rule on the voxel grid).
+- Printed density, layer by layer from the plate:
+
+```
+Ξ_e = smax(ξ_s1 … ξ_s5),      ξ_e = smin(x̂_e, Ξ_e)            (first layer: ξ_e = x̂_e)
+smin(x, Ξ) = ½(x + Ξ − √((x − Ξ)² + ε) + √ε)
+smax(ξ)    = (Σ ξ_i^P)^(1/Q),  Q = P + ln 5 / ln ξ₀
+P = 40, ξ₀ = 0.5, ε = 10⁻⁴
+```
+
+- Q makes `smax` exact for 5 equal supports of density ξ₀, so a fully supported element is not weakened by the
+  smoothing.
+- Backward: adjoint sweep from the top layer down; each element passes `∂ξ/∂Ξ · ∂Ξ/∂ξ_s` on to its supports
+  (checked against finite differences for three directions and through the whole chain,
+  `tests/topooverhang.test.ts`).
+- The result panel shows the direction; the limit is a voxel rule (45° on the grid), not a slicer check.
+
+### 3b. Start field (`topo/start.ts`)
+
+- `uniform` (default): `x = V_f`, keep 1, keep-free 0.
+- `noise {seed, amplitude, length}`: a seeded field (mulberry32) smoothed with the Gauss filter of
+  `σ = length / 2` (length 0 means `r_min`), scaled to unit standard deviation and multiplied by the amplitude,
+  then shifted by bisection so the mean equals `V_f` again (`matchVolume`, clip `[0.001, 1]`). Different seeds
+  start the optimiser in different basins.
+- `field {field, betaStart}`: the densities of another run, trilinearly resampled in world coordinates
+  (also between different grids, outside = 0). With `betaStart` the projection starts at that β instead of 1, so
+  a sharp shape is not blurred again ("Von hier weiter", coarse → fine).
+- The start is symmetrised if the set-up has mirror planes, and echoed in the result (`start`) without the field
+  itself.
+
+### 3c. Similarity penalty (diversity)
+
+To push a proposal away from earlier ones, the objective gets
+
+```
+f += w · Σ_j S_j,      S_j = Σ_e v_e ρ̄_e q_je / Σ_e v_e q_je
+```
+
+`q_j` are the earlier designs resampled to this grid, `v_e` the element volumes. `S_j` is the share of design j
+that this design covers again (1 = covers it completely). In mode A the term is scaled by the sum of the load-case
+weights so that `w` has the same meaning for any number of cases; in mode B it is added to the mass objective.
+The gradient goes through the whole chain (finite-difference test in `tests/genstart.test.ts`). The result keeps
+`similarity = max_j S_j` and its history.
 
 ## 4. Optimiser: MMA
 

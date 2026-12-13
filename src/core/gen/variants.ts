@@ -1,9 +1,18 @@
 /**
- * Variant study of the generative design (v2, phase 5): the variants of a parameter study, the Pareto front of mass
- * against safety factor, and the compact density format of a stored variant.
+ * Variant study of the generative design: the proposals of a parameter study (value × rMin × material, phase 5 of
+ * v2) and their shape variation (phase 2 of the three programs: start field, load-case weights, symmetry, design
+ * space, similarity penalty – sampled by a seeded Latin hypercube), the Pareto front of mass against safety factor,
+ * and the compact density format of a stored proposal.
  */
+import { mulberry32 } from '../topo/start';
 
-export const GEN_MAX = 12;
+/** most proposals of one study (coarse; phase 3 reruns at most GEN_FINE_MAX of them fine) */
+export const GEN_MAX = 24;
+export const GEN_FINE_MAX = 6;
+/** weight of the similarity penalty (calibrated on the bracket, docs/generative-design.md) */
+export const GEN_SIMILAR = 1;
+/** amplitude and length (× rMin) of the noise start field */
+export const GEN_NOISE = { amplitude: 0.3, length: 1 };
 /** parameter lists offered (spec v2 §5) */
 export const GEN_VOLUMES = [0.15, 0.25, 0.35, 0.5];
 export const GEN_SFS = [1.5, 2, 3];
@@ -16,6 +25,18 @@ export interface GenParams {
   rMins: (number | null)[];
   /** material ids */
   materials: string[];
+  /** shape variation (phase 2): proposals per combination and what varies between them (Latin hypercube, seeded) */
+  diversity?: GenDiversity;
+  /** phase 3: all proposals on a coarse grid first, then the best (one per shape group) again fine */
+  coarseFine?: boolean;
+}
+
+export interface GenDiversity {
+  /** proposals per combination of value × rMin × material (1 = no variation) */
+  count: number;
+  /** seed of the sampling (the same seed gives the same proposals) */
+  seed: number;
+  vary: { seed: boolean; weights: boolean; symmetry: boolean; space: boolean; similar: boolean };
 }
 
 export interface VariantParams {
@@ -24,16 +45,100 @@ export interface VariantParams {
   value: number;
   rMin: number | null;
   material: string;
+  /** shape variation (phase 2): seed of the noise start field (absent: uniform start) */
+  seed?: number;
+  /** weight per load case (absent: those of the set-up) */
+  weights?: number[];
+  /** mirror planes (absent: those of the set-up) */
+  symmetry?: [boolean, boolean, boolean];
+  /** design space (absent: that of the set-up) */
+  space?: 'part' | 'box';
+  /** weight of the similarity penalty against the proposals found before this one (absent: none) */
+  similar?: number;
+  /** "Von hier weiter": index of the proposal whose densities are the start field */
+  from?: number;
+  /** resolution step (phase 3): coarse proposals first (coarse grid), chosen ones again fine from the coarse shape */
+  coarse?: boolean;
+  fine?: boolean;
+  /** overhang filter (phase 4): build direction (0 x, 1 y, 2 z, sign by `overhangUp`) */
+  overhang?: { axis: 0 | 1 | 2; up: 1 | -1 };
 }
 
-/** all combinations, at most GEN_MAX (the first ones in the order value × rMin × material) */
-export function genVariants(p: GenParams): VariantParams[] {
+/** the optional fields of VariantParams read from a file (wrong types are dropped) */
+export function migrateVariantParams(p: Record<string, unknown>): Partial<VariantParams> {
+  const out: Partial<VariantParams> = {};
+  const num = (x: unknown): x is number => typeof x === 'number' && Number.isFinite(x);
+  if (num(p.seed)) out.seed = p.seed;
+  if (Array.isArray(p.weights) && p.weights.every(num)) out.weights = p.weights as number[];
+  if (Array.isArray(p.symmetry) && p.symmetry.length === 3) out.symmetry = p.symmetry.map(Boolean) as [boolean, boolean, boolean];
+  if (p.space === 'part' || p.space === 'box') out.space = p.space;
+  if (num(p.similar)) out.similar = p.similar;
+  if (num(p.from) && p.from >= 0) out.from = Math.floor(p.from);
+  if (p.fine === true) out.fine = true;
+  if (p.coarse === true) out.coarse = true;
+  const o = p.overhang as Record<string, unknown> | undefined;
+  if (o && (o.axis === 0 || o.axis === 1 || o.axis === 2) && (o.up === 1 || o.up === -1)) out.overhang = { axis: o.axis, up: o.up };
+  return out;
+}
+
+/**
+ * Latin hypercube in [0, 1)^dims with k samples: every dimension is cut into k strata and each stratum is used once;
+ * seeded, so the same seed gives the same samples.
+ */
+export function latinHypercube(k: number, dims: number, seed: number): number[][] {
+  const rnd = mulberry32(seed);
+  const cols = Array.from({ length: dims }, () => {
+    const perm = Array.from({ length: k }, (_, i) => i);
+    for (let i = k - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [perm[i], perm[j]] = [perm[j], perm[i]]; }
+    return perm.map((s) => (s + rnd()) / k);
+  });
+  return Array.from({ length: k }, (_, i) => cols.map((c) => c[i]));
+}
+
+/** what the sampler may vary for this model */
+export interface GenContext {
+  /** number of load cases (weights vary only with more than one) */
+  cases: number;
+  /** mirror planes of the set-up */
+  symmetry: [boolean, boolean, boolean];
+  /** design space of the set-up */
+  space: 'part' | 'box' | 'body';
+}
+
+const SYM_OPTIONS: [boolean, boolean, boolean][] = [[false, false, false], [true, false, false], [false, true, false], [false, false, true]];
+
+/**
+ * All combinations value × rMin × material, each with `diversity.count` proposals: the first is the plain run
+ * (uniform start, the set-up's weights, symmetry and space), the others are Latin-hypercube samples of what may vary.
+ * At most GEN_MAX in all (the first ones in the order material → rMin → value → sample).
+ */
+export function genVariants(p: GenParams, ctx?: GenContext): VariantParams[] {
   const out: VariantParams[] = [];
   const values = [...new Set(p.values)].sort((a, b) => a - b);
   const rMins = [...new Set(p.rMins)];
   const mats = [...new Set(p.materials)];
+  const d = p.diversity;
+  const k = Math.max(1, Math.round(d?.count ?? 1));
+  let combo = 0;
   for (const material of mats) for (const rMin of rMins) for (const value of values) {
-    if (out.length < GEN_MAX) out.push({ mode: p.mode, value, rMin, material });
+    const base: VariantParams = { mode: p.mode, value, rMin, material, ...(p.coarseFine ? { coarse: true } : {}) };
+    if (out.length < GEN_MAX) out.push(base);
+    if (k > 1 && d) {
+      // dims: seed, symmetry, space, then one weight per load case
+      const cases = ctx && d.vary.weights && ctx.cases > 1 ? ctx.cases : 0;
+      const samples = latinHypercube(k - 1, 3 + cases, (d.seed * 7919 + combo * 104729) >>> 0);
+      samples.forEach((u, i) => {
+        if (out.length >= GEN_MAX) return;
+        const v: VariantParams = { ...base };
+        if (d.vary.seed) v.seed = (Math.floor(u[0] * 0x7fffffff) ^ (d.seed + i + 1)) >>> 0;
+        if (d.vary.symmetry) v.symmetry = SYM_OPTIONS[Math.min(3, Math.floor(u[1] * 4))];
+        if (d.vary.space && ctx?.space !== 'body') v.space = u[2] < 0.5 ? 'part' : 'box';
+        if (cases) v.weights = u.slice(3).map((w) => Math.round((0.25 + 0.75 * w) * 100) / 100);
+        if (d.vary.similar) v.similar = GEN_SIMILAR;
+        out.push(v);
+      });
+    }
+    combo++;
   }
   return out;
 }
@@ -45,9 +150,9 @@ export function essentialValues(mode: 'stiff' | 'light', n: number): number[] {
   return Array.from({ length: n }, (_, i) => Math.round((a + ((b - a) * i) / Math.max(1, n - 1)) * 100) / 100);
 }
 
-/** number of combinations before the cap */
+/** number of proposals before the cap */
 export function genCount(p: GenParams): number {
-  return new Set(p.values).size * new Set(p.rMins).size * new Set(p.materials).size;
+  return new Set(p.values).size * new Set(p.rMins).size * new Set(p.materials).size * Math.max(1, Math.round(p.diversity?.count ?? 1));
 }
 
 /**
@@ -72,4 +177,60 @@ export function dequantize(q: Uint8Array): Float32Array {
   const out = new Float32Array(q.length);
   for (let i = 0; i < q.length; i++) out[i] = q[i] / 255;
   return out;
+}
+
+/** coarse grid of the first round: this share of the voxels (edge × 1.44) */
+export const GEN_COARSE = 1 / 3;
+/** iterations of a fine rerun that starts from the coarse shape (instead of the full budget) */
+export const GEN_FINE_ITER = 100;
+
+/**
+ * Run-time model of one proposal: t = rate · voxels · iterations · (1.45 in mode B: adjoint solve and stresses)
+ * + check. The rate (s per voxel and iteration) is measured on this computer by every finished run; until then the
+ * value of the reference browser (docs/generative-design.md).
+ */
+export const GEN_RATE0 = 1e-4;
+export function estimateSeconds(voxels: number, iterations: number, mode: 'stiff' | 'light', rate = GEN_RATE0): number {
+  return rate * voxels * iterations * (mode === 'light' ? 1.45 : 1) + rate * voxels * 12;
+}
+
+/** rate measured from a finished run (seconds of the optimisation, without the check) */
+export function measuredRate(seconds: number, voxels: number, iterations: number, mode: 'stiff' | 'light'): number {
+  return seconds / Math.max(1, voxels * (iterations * (mode === 'light' ? 1.45 : 1) + 12));
+}
+
+/**
+ * Estimated time of a study: each proposal on its grid, and – coarse-then-fine – the fine reruns of the best ones
+ * (at most GEN_FINE_MAX, GEN_FINE_ITER iterations each).
+ */
+export function estimateStudy(vs: VariantParams[], voxelsFine: number, iterations: number, rate = GEN_RATE0, fineReruns = 0): { seconds: number; allFine: number } {
+  let seconds = 0, allFine = 0;
+  for (const v of vs) {
+    const vox = v.coarse ? voxelsFine * GEN_COARSE : voxelsFine;
+    seconds += estimateSeconds(vox, v.fine ? GEN_FINE_ITER : iterations, v.mode, rate);
+    allFine += estimateSeconds(voxelsFine, iterations, v.mode, rate);
+  }
+  const mode = vs[0]?.mode ?? 'stiff';
+  seconds += Math.min(GEN_FINE_MAX, fineReruns) * estimateSeconds(voxelsFine, GEN_FINE_ITER, mode, rate);
+  return { seconds, allFine };
+}
+
+/**
+ * The proposals to rerun fine: the leaders of the shape groups, those on the Pareto front first, then by safety
+ * factor; at most `max`. Proposals that are already fine or have a fine rerun are left out.
+ */
+export function fineCandidates(cards: { params: VariantParams; state: string; massG?: number; sf?: number | null }[],
+  leaders: number[] | null, max = GEN_FINE_MAX): number[] {
+  const done = cards.map((c, i) => ({ c, i })).filter((x) => x.c.state === 'done' && x.c.params.coarse && !x.c.params.fine
+    && !cards.some((o) => o.params.fine && o.params.from === x.i));
+  const front = paretoFront(cards.map((c) => ({ mass: c.state === 'done' ? c.massG ?? Infinity : Infinity, sf: c.state === 'done' ? c.sf ?? null : null })));
+  const pool = done.filter((x) => !leaders || leaders.includes(x.i));
+  pool.sort((a, b) => Number(front[b.i]) - Number(front[a.i]) || (b.c.sf ?? -1) - (a.c.sf ?? -1));
+  return pool.slice(0, max).map((x) => x.i);
+}
+
+/** "Von hier weiter": a new proposal that starts from proposal i (its shape), optionally fine or with a new value */
+export function continueFrom(p: VariantParams, i: number, patch: Partial<VariantParams> = {}): VariantParams {
+  const { seed: _s, similar: _m, coarse: _c, fine: _f, ...rest } = p;
+  return { ...rest, from: i, ...patch };
 }

@@ -14,13 +14,16 @@ import type { BedKey, SupportType } from '../core/supports';
 import type { PublicResult } from '../worker/analysis.worker';
 import { migrateTopoSetup, type TopoSetup } from '../core/topo/setup';
 import type { TopologyResult } from '../core/analysis';
-import type { VariantParams } from '../core/gen/variants';
+import { migrateVariantParams, type GenParams, type VariantParams } from '../core/gen/variants';
 
 /**
  * 2: generative design set-up (`designSetup`); files of version 1 open with the default set-up (mode A).
  * 3: variant study (`study`); older files open without one.
+ * 4: three programs: `topoSetup` (was `designSetup`) and `gen: { params, variants }` (was `study`); the proposals
+ *    carry their shape variation (seed, weights, symmetry, space, similarity, start, resolution step, overhang).
+ *    Files of version ≤ 3 are migrated on opening.
  */
-export const PROJECT_VERSION = 3;
+export const PROJECT_VERSION = 4;
 export const PROJECT_EXT = '.breakpoint';
 const FORMATS = ['breakpoint', 'printcheck'];
 
@@ -58,10 +61,11 @@ export interface ProjectData {
     /** linear buckling analysis (absent in older files: on) */
     buckling?: boolean;
   };
-  /** generative design set-up (absent before version 2: default, mode A with the automatic keep zone) */
-  designSetup?: TopoSetup;
-  /** variant study (from version 3) */
-  study?: ProjectVariant[];
+  /** design set-up of the topology optimisation and the generative design (absent before version 2: default, mode A
+   * with the automatic keep zone) */
+  topoSetup?: TopoSetup;
+  /** generative design: its parameters and proposals (version 3: `study`, only the proposals) */
+  gen?: { params?: GenParams; variants: ProjectVariant[] };
   result: PublicResult | null;
 }
 
@@ -81,10 +85,35 @@ export interface ProjectVariant {
   sf?: number | null;
   iterations?: number;
   seconds?: number;
+  hints?: string[];
   stored?: StoredVariant;
 }
 
 const num = (x: unknown): x is number => typeof x === 'number' && Number.isFinite(x);
+
+/** generative-design parameters read from a file; unusable ones are dropped (the UI then uses its defaults) */
+export function migrateGenParams(raw: unknown): GenParams | undefined {
+  const p = raw as Record<string, unknown> | undefined;
+  if (!p || (p.mode !== 'stiff' && p.mode !== 'light') || !Array.isArray(p.values) || !p.values.every(num)
+    || !Array.isArray(p.rMins) || !p.rMins.every((r) => r === null || num(r)) || !Array.isArray(p.materials)) return undefined;
+  const d = p.diversity as Record<string, unknown> | undefined;
+  const v = d?.vary as Record<string, unknown> | undefined;
+  return {
+    mode: p.mode, values: p.values as number[], rMins: p.rMins as (number | null)[], materials: (p.materials as unknown[]).map(String),
+    ...(d && num(d.count) && num(d.seed) && v ? {
+      diversity: { count: Math.max(1, Math.min(8, Math.round(d.count))), seed: d.seed,
+        vary: { seed: !!v.seed, weights: !!v.weights, symmetry: !!v.symmetry, space: !!v.space, similar: !!v.similar } },
+    } : {}),
+  };
+}
+
+/** the generative design read from a file (version ≤ 3: the study's proposals only) */
+export function migrateGen(raw: unknown): ProjectData['gen'] {
+  const g = raw as Record<string, unknown> | undefined;
+  const variants = migrateStudy(g?.variants);
+  const params = migrateGenParams(g?.params);
+  return variants || params ? { ...(params ? { params } : {}), variants: variants ?? [] } : undefined;
+}
 
 /** checks a study read from a file; unusable variants are left out, unusable densities dropped */
 export function migrateStudy(raw: unknown): ProjectVariant[] | undefined {
@@ -101,7 +130,7 @@ export function migrateStudy(raw: unknown): ProjectVariant[] | undefined {
       && r.tags.length === r.elCell.length && r.rhoQ.length === r.elCell.length && !!g && num(g.nx) && num(g.ny) && num(g.nz) && num(g.h)
       && Array.isArray(g.origin) && num(r.voxelSize) && num(st?.volume) && num(st?.sfTarget);
     out.push({
-      params: { mode: p.mode, value: p.value, rMin: p.rMin as number | null, material: p.material },
+      params: { mode: p.mode, value: p.value, rMin: p.rMin as number | null, material: p.material, ...migrateVariantParams(p) },
       materialName: String(v.materialName ?? ''),
       state: state === 'done' && !okStored ? 'failed' : state,
       thumb: typeof v.thumb === 'string' && v.thumb.startsWith('data:image/png') ? v.thumb : undefined,
@@ -110,6 +139,7 @@ export function migrateStudy(raw: unknown): ProjectVariant[] | undefined {
       sf: num(v.sf) ? v.sf : null,
       iterations: num(v.iterations) ? v.iterations : undefined,
       seconds: num(v.seconds) ? v.seconds : undefined,
+      ...(Array.isArray(v.hints) ? { hints: v.hints.map(String) } : {}),
       ...(okStored ? { stored: st as unknown as StoredVariant } : {}),
     });
   }
@@ -208,8 +238,8 @@ export async function encodeProject(p: ProjectData): Promise<Uint8Array> {
     ...p,
     supports: p.supports.map((s) => ({ ...s, triangles: Int32Array.from(s.triangles) })),
     loads: p.loads.map((l) => ({ ...l, triangles: Int32Array.from(l.triangles) })),
-    ...(p.designSetup ? {
-      designSetup: { ...p.designSetup, keep: { ...p.designSetup.keep, faces: p.designSetup.keep.faces.map((f) => ({ ...f, triangles: Int32Array.from(f.triangles) })) } },
+    ...(p.topoSetup ? {
+      topoSetup: { ...p.topoSetup, keep: { ...p.topoSetup.keep, faces: p.topoSetup.keep.faces.map((f) => ({ ...f, triangles: Int32Array.from(f.triangles) })) } },
     } : {}),
   };
   return pipe(packBinary(doc), new CompressionStream('gzip'));
@@ -249,8 +279,8 @@ export async function decodeProject(bytes: Uint8Array): Promise<ProjectData> {
     })),
     loads: (doc.loads ?? []).map((l) => ({ ...l, triangles: Array.from(l.triangles) })),
     settings: doc.settings,
-    designSetup: migrateTopoSetup(doc.designSetup),
-    study: migrateStudy(doc.study),
+    topoSetup: migrateTopoSetup(doc.version >= 4 ? doc.topoSetup : (doc as Record<string, unknown>).designSetup),
+    gen: migrateGen(doc.version >= 4 ? doc.gen : { variants: (doc as Record<string, unknown>).study }),
     result: doc.result ?? null,
   };
 }

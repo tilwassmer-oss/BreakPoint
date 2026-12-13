@@ -29,6 +29,8 @@ export interface TopoSetupProps {
   /** which part of the set-up is shown: the zones (step 5) or the further settings (step 6) */
   part: 'zones' | 'extra';
   advanced: boolean;
+  /** build direction of the part when it is printed (nearest axis), for the overhang filter's default */
+  printDir?: { axis: 0 | 1 | 2; up: 1 | -1 } | null;
 }
 
 const num = (v: string, def: number) => {
@@ -77,6 +79,28 @@ export function TopoSetupPanel(p: TopoSetupProps) {
             </label>
           ))}
         </div>
+      </div>
+
+      <div class="gd-group gd-overhang">
+        <label class="check">
+          <input type="checkbox" checked={!!s.overhang} disabled={p.disabled} data-overhang
+            onChange={(e) => set({ overhang: (e.target as HTMLInputElement).checked ? (p.printDir ?? { axis: 2, up: 1 }) : null })} />
+          {t('topo.setup.overhang')} <Info text={t('topo.setup.overhangHelp')} />
+        </label>
+        {s.overhang && (
+          <>
+            <div class="seg gd-overhang-dir" role="group" aria-label={t('topo.setup.overhangDir')}>
+              {([[2, 1], [2, -1], [1, 1], [1, -1], [0, 1], [0, -1]] as const).map(([axis, up]) => {
+                const on = s.overhang!.axis === axis && s.overhang!.up === up;
+                return (
+                  <button key={`${axis}${up}`} class={on ? 'on' : ''} aria-pressed={on} disabled={p.disabled} data-overhang-dir={`${up > 0 ? '+' : '-'}${axes[axis]}`}
+                    onClick={() => set({ overhang: { axis, up } })}>{`${up > 0 ? '+' : '−'}${axes[axis]}`}</button>
+                );
+              })}
+            </div>
+            <small class="muted">{t('topo.setup.overhangNote')}</small>
+          </>
+        )}
       </div>
 
       {p.caseNames.length > 1 && (

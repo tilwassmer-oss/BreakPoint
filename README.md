@@ -156,7 +156,16 @@ das ältere `?app=gd` öffnet die Topologieoptimierung). Alle sind gleich aufgeb
 - **Generatives Design** (Essential Rosa, Advanced Lila): 5 Zonen, 6 Ziel & Grenzen, 7 Variation & Berechnen
   → Galerie mehrerer Vorschläge mit nachgerechneter Masse und Sicherheit. Essential: 3–6 Vorschläge, der
   Materialanteil (15–50 %) bzw. das Sicherheitsziel (1,5–3) wird gleichmäßig verteilt; Advanced: eigene
-  Wertelisten, zweite Stegdicke, mehrere Materialien. Stand und Plan: `docs/generative-design.md`.
+  Wertelisten, zweite Stegdicke, mehrere Materialien, **Vielfalt** (1–4 Vorschläge je Wert mit eigenem
+  Zufalls-Startfeld, Lastfall-Gewichten, Symmetrie und Bauraum aus einem Latin-Hypercube; spätere Vorschläge
+  werden von früheren weggedrückt). Die Galerie fasst gleiche Formen (IoU ≥ 0,8 der Voxel mit ρ̄ ≥ 0,5) zu
+  Gruppen zusammen und zeigt je Gruppe einen Vertreter („+n ähnliche“). **Erkunden:** Filter (Mindest-SF,
+  nur Pareto-Front), Vergleich von bis zu 3 Vorschlägen nebeneinander, „Von hier weiter“ (neuer Vorschlag
+  mit anderem Wert, startet von dieser Form), „Fein nachrechnen“ und **erst grob, dann fein** (alle grob,
+  die Besten je Gruppe fein) mit Zeitschätzung vorab. Stand, Messwerte und Plan: `docs/generative-design.md`.
+- **Überhänge begrenzen** (beide Design-Programme, Advanced bzw. Zonen-Schritt): Filter nach Langelaar
+  (2016) im Dichte-Pfad, Aufbaurichtung ±X/±Y/±Z; vermeidet Überhänge über 45° auf dem Voxelraster
+  (keine Slicer-Prüfung, Brücken und Wandstärken nicht).
 - **Brücken:** „Form nachrechnen“ öffnet eine Form in *Festigkeit prüfen*; dort führt „Zurück zur
   Topologieoptimierung“ bzw. „Zurück zum Generativen Design“ wieder zum Ergebnis. Aus *Festigkeit prüfen*
   führen Links in beide Design-Programme, aus der Topologieoptimierung einer ins Generative Design. Ein
@@ -212,6 +221,7 @@ node e2e/parts.mjs http://localhost:4173/ /tmp      # Baugruppe mit zwei Materia
 node e2e/apps.mjs http://localhost:4173/ /tmp       # drei Programme, Farben, Brücken
 node e2e/topo.mjs http://localhost:4173/ /tmp       # Topologieoptimierung + Nachrechnen (einige Minuten)
 node e2e/gen.mjs http://localhost:4173/ /tmp        # Generatives Design, Galerie, Projekt (ca. 10 min)
+node e2e/genexplore.mjs http://localhost:4173/ /tmp # Vielfalt, Gruppen, Filter, Vergleich, Von hier weiter, Überhang, Projekt v4
 ```
 
 Deployment: GitHub Actions (`.github/workflows/ci.yml`) testet jeden Push und veröffentlicht den

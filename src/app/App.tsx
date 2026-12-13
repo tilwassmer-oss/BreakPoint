@@ -7,7 +7,12 @@ import { toolCursor } from './cursors';
 import { TopoSetupPanel, type Gizmo } from './TopoSetupPanel';
 import { defaultTopoSetup, designSpaceMesh, type TopoSetup } from '../core/topo/setup';
 import { make3mf } from '../core/topo/threemf';
-import { dequantize, paretoFront, quantize, genCount, genVariants, essentialValues, type GenParams } from '../core/gen/variants';
+import {
+  dequantize, paretoFront, quantize, genCount, genVariants, essentialValues, continueFrom, estimateStudy, fineCandidates, measuredRate,
+  GEN_COARSE, GEN_FINE_ITER, GEN_FINE_MAX, GEN_NOISE, GEN_RATE0, type GenParams, type VariantParams,
+} from '../core/gen/variants';
+import { clusterByIoU, iouMatrix, IOU_SAME, paretoOrder } from '../core/gen/cluster';
+import type { DensityField } from '../core/topo/start';
 import { designSurface } from '../core/topo/optimize';
 import { exactDesign } from '../core/topo/geometry';
 import { TAG_KEEP } from '../core/topo/pipeline';
@@ -261,6 +266,43 @@ const TOPO_LIGHT_MAX_VOXELS = 60_000;
 /** above this file size (MB) saving a study offers to keep only the Pareto variants */
 const STUDY_SAVE_MB = 50;
 
+/** "Von hier weiter": the projection starts this sharp, so the proposal's shape is kept as the start */
+const GEN_FROM_BETA = 4;
+/** densities of a computed or stored proposal (for start fields, similarity and grouping) */
+function fieldOf(v: GenVariant | undefined): DensityField | null {
+  if (!v || v.state !== 'done') return null;
+  if (v.run) return v.run.res;
+  const r = v.stored?.res;
+  return r ? { grid: r.grid, elCell: r.elCell, rho: dequantize(r.rhoQ) } : null;
+}
+
+/** proposals grouped by shape: IoU of the solid regions, leader clustering in Pareto order (gen/cluster.ts) */
+function groupsOf(vs: GenVariant[]) {
+  const fields = vs.map(fieldOf);
+  const idx = fields.map((f, i) => (f ? i : -1)).filter((i) => i >= 0);
+  if (idx.length < 2) return null;
+  const m = iouMatrix(idx.map((i) => fields[i]!));
+  const M = vs.map(() => vs.map(() => 0));
+  idx.forEach((a, ia) => idx.forEach((b, ib) => { M[a][b] = m[ia][ib]; }));
+  const items = vs.map((v, i) => ({ mass: v.massG ?? Infinity, sf: v.sf ?? null, ok: !!fields[i] }));
+  return { ...clusterByIoU(M, paretoOrder(items, paretoFront(items))), iou: M, threshold: IOU_SAME };
+}
+/** the axis closest to a direction, with its sign (build direction of the overhang filter) */
+function nearestAxis(v: Vec3): { axis: 0 | 1 | 2; up: 1 | -1 } {
+  const axis = ([0, 1, 2] as const).reduce((b, d) => (Math.abs(v[d]) > Math.abs(v[b]) ? d : b), 0 as 0 | 1 | 2);
+  return { axis, up: v[axis] >= 0 ? 1 : -1 };
+}
+/** a duration for the estimate: "≈ 12 min", "≈ 1 h 20 min" */
+function fmtMin(sec: number): string {
+  const m = Math.max(1, Math.round(sec / 60));
+  return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`;
+}
+/** seconds per voxel and iteration measured on this computer (gen/variants.ts estimateSeconds) */
+function genRate(): number {
+  const r = stored<number | null>('printcheck.genRate', null);
+  return r && r > 0 && Number.isFinite(r) ? r : GEN_RATE0;
+}
+
 /** one variant of a study: its card and, once computed (or rebuilt from a project), the run behind it */
 interface GenVariant extends GenCard {
   run?: DesignRun;
@@ -455,6 +497,8 @@ export function App() {
   const [studySel, setStudySel] = useState(-1);
   const [studyNote, setStudyNote] = useState<string | null>(null);
   const studyAbort = useRef(false);
+  /** proposals grouped by shape: IoU of the solid regions, leader clustering in Pareto order (gen/cluster.ts) */
+  const genGroups = useMemo(() => (study ? groupsOf(study.variants) : null), [study]);
   /** rejects the running optimisation promise when it is cancelled */
   const topoStop = useRef<(() => void) | null>(null);
   /** study read from a project, applied when its model is shown */
@@ -1034,9 +1078,10 @@ export function App() {
   async function openProject(file: File) {
     const p = await decodeProject(new Uint8Array(await file.arrayBuffer()));
     const m = makeModel(p.name, p.mesh);
-    pendingSetup.current = p.designSetup ?? defaultTopoSetup();
-    pendingStudy.current = p.study ? { variants: p.study.map((v) => ({ ...v })) } : null;
-    if (p.study?.length) setApp('gen');
+    pendingSetup.current = p.topoSetup ?? defaultTopoSetup();
+    pendingStudy.current = p.gen?.variants.length ? { variants: p.gen.variants.map((v) => ({ ...v })) } : null;
+    if (p.gen?.params) setStudyParams(p.gen.params);
+    if (p.gen?.variants.length) setApp('gen');
     const sups: Support[] = p.supports.map((x) => ({ id: nextId++, type: x.type, triangles: x.triangles, axes: x.axes ?? ALL_AXES, bed: x.bed && x.bed in BED_PRESETS ? x.bed : 'rigid' }));
     const nTri = p.mesh.indices.length / 3;
     const lds: LoadRegion[] = p.loads.map((l) => ({
@@ -1137,7 +1182,8 @@ export function App() {
         case: l.case, seed: l.seed, shape: l.shape, center: l.center, radius: l.radius, via: l.via,
       })),
       settings: { advanced, voxelTarget, printed, printVec, fill, fillEnabled, caseNames, nl, buckling },
-      designSetup: dsetup,
+      topoSetup: dsetup,
+      gen: { params: studyParams, variants: [] },
       result: withResult ? result : null,
     };
     const st = study && study.model === model ? study.variants : null;
@@ -1152,11 +1198,11 @@ export function App() {
       }
       return [{ ...card, state: card.state === 'running' ? 'queued' : card.state, ...(sv ? { stored: sv } : {}) }];
     });
-    let bytes = await encodeProject({ ...p, study: save() });
+    let bytes = await encodeProject({ ...p, gen: { params: studyParams, variants: save() } });
     if (bytes.length > STUDY_SAVE_MB * 1e6) {
       const front = paretoFront(st.map((v) => ({ mass: v.state === 'done' ? v.massG ?? Infinity : Infinity, sf: v.state === 'done' ? v.sf ?? null : null })));
       if (front.some((f, i) => !f && st[i].state === 'done') && window.confirm(t('gen.bigSave', { mb: fmt(bytes.length / 1e6, 0) }))) {
-        bytes = await encodeProject({ ...p, study: save(front) });
+        bytes = await encodeProject({ ...p, gen: { params: studyParams, variants: save(front) } });
       }
     }
     download(bytes, baseName(model.name) + PROJECT_EXT);
@@ -1391,20 +1437,32 @@ export function App() {
     }
   }
 
-  /** variant study: the queued variants one after the other, each optimised and checked; finished ones stay */
-  async function runStudy(resume = false) {
+  /** the study's parameters: Advanced the lists, Essential n values spread over the goal's range */
+  function genRunParams(): GenParams {
+    const mats = studyParams.materials.length ? studyParams.materials : [material.id];
+    return advanced ? { ...studyParams, mode: dsetup.mode, materials: mats }
+      : { mode: dsetup.mode, values: essentialValues(dsetup.mode, genN), rMins: [null], materials: [material.id], coarseFine: studyParams.coarseFine };
+  }
+  const genCtx = { cases: caseNames.length, symmetry: dsetup.symmetry, space: dsetup.space.kind };
+
+  /**
+   * variant study: the queued variants one after the other, each optimised and checked; finished ones stay.
+   * `resume`: go on with the queued ones; a list: add these proposals ("Von hier weiter") and run them.
+   * Coarse-then-fine: once the coarse round is done, the best proposal of each shape group (at most GEN_FINE_MAX)
+   * is run again on the fine grid, starting from its coarse shape.
+   */
+  async function runStudy(resume: boolean | VariantParams[] = false) {
     const checked = checkedInput(true);
     if (!checked || !model) return;
     stopBackground();
-    const mats = studyParams.materials.length ? studyParams.materials : [material.id];
-    const params: GenParams = advanced ? { ...studyParams, mode: dsetup.mode, materials: mats }
-      : { mode: dsetup.mode, values: essentialValues(dsetup.mode, genN), rMins: [null], materials: [material.id] };
-    let st = resume && study && study.model === model ? study : {
+    const params = genRunParams();
+    const card = (p0: VariantParams): GenVariant => {
+      const p = dsetup.overhang && !p0.overhang ? { ...p0, overhang: dsetup.overhang } : p0;
+      return { params: p, materialName: matName(materials.find((x) => x.id === p.material) ?? material), state: 'queued' };
+    };
+    let st = resume && study && study.model === model ? (Array.isArray(resume) ? { ...study, variants: [...study.variants, ...resume.map(card)] } : study) : {
       model,
-      variants: genVariants(params).map((p): GenVariant => {
-        const m = materials.find((x) => x.id === p.material) ?? material;
-        return { params: p, materialName: matName(m), state: 'queued' };
-      }),
+      variants: genVariants(params, genCtx).map(card),
     };
     const put = (i: number, patch: Partial<GenVariant>) => {
       st = { ...st, variants: st.variants.map((v, j) => (j === i ? { ...v, ...patch } : v)) };
@@ -1414,31 +1472,58 @@ export function App() {
     studyAbort.current = false;
     const bc = { mesh: model.mesh, supports, loads };
     const keys = { model, supportsKey: JSON.stringify(supports), loadsKey: JSON.stringify(loads) };
+    let fineRound = false, stop = false;
+    for (;;) {
     const todo = st.variants.map((v, i) => (v.state === 'queued' || v.state === 'running' ? i : -1)).filter((i) => i >= 0);
+    if (!todo.length) {
+      // coarse-then-fine: the best of each shape group again on the fine grid
+      if (fineRound || studyAbort.current || !st.variants.some((v) => v.params.coarse && v.state === 'done')) break;
+      fineRound = true;
+      const cand = fineCandidates(st.variants, groupsOf(st.variants)?.leaders ?? null);
+      if (!cand.length) break;
+      st = { ...st, variants: [...st.variants, ...cand.map((i) => card(continueFrom(st.variants[i].params, i, { fine: true })))] };
+      setStudy(st);
+      continue;
+    }
     for (let k = 0; k < todo.length && !studyAbort.current; k++) {
       const i = todo[k], p = st.variants[i].params;
       const mat = materials.find((m) => m.id === p.material) ?? material;
-      const ds: TopoSetup = { ...dsetup, mode: p.mode, rMin: p.rMin ?? dsetup.rMin, ...(p.mode === 'stiff' ? { volume: p.value } : { sfTarget: p.value }) };
+      const ds: TopoSetup = {
+        ...dsetup, mode: p.mode, rMin: p.rMin ?? dsetup.rMin, ...(p.mode === 'stiff' ? { volume: p.value } : { sfTarget: p.value }),
+        ...(p.weights ? { weights: p.weights } : {}), ...(p.symmetry ? { symmetry: p.symmetry } : {}),
+        ...(p.space ? { space: p.space === 'box' ? { kind: 'box' as const, offset: 0 } : { kind: 'part' as const } } : {}),
+        ...(p.overhang ? { overhang: p.overhang } : {}),
+      };
       const base = buildInput(undefined, { ...bc, material: mat });
-      if (!base) break;
-      const { input, topo } = topoJob(base, ds);
+      if (!base) { stop = true; break; }
+      const job = topoJob(base, ds);
+      const input: AnalysisInput = p.coarse ? { ...job.input, targetVoxels: Math.round((job.input.targetVoxels ?? 25_000) * GEN_COARSE) } : job.input;
+      // a start from an earlier shape needs fewer iterations
+      const topo: TopoOptions = { ...job.topo, ...genStart(st.variants, p, k), ...(p.from != null ? { maxIter: GEN_FINE_ITER } : {}) };
+      if (p.symmetry) topo.symmetryFit = true;
       put(i, { state: 'running' });
       setStudyNote(t('gen.note', { i: k + 1, n: todo.length }));
       let res: TopologyResult;
       try {
         res = await topoRun(input, topo);
       } catch (e) {
-        if ((e as Error).message === 'cancel') { put(i, { state: 'queued' }); break; }
+        if ((e as Error).message === 'cancel') { put(i, { state: 'queued' }); stop = true; break; }
         put(i, { state: 'failed' });
         continue;
       }
+      // the time model learns this computer's speed (moving average)
+      const rate = measuredRate(res.seconds, res.voxels, res.iterations, res.mode);
+      if (Number.isFinite(rate) && rate > 0) persist('printcheck.genRate', genRate() === GEN_RATE0 ? rate : 0.7 * genRate() + 0.3 * rate);
       setStudyNote(t('gen.noteCheck', { i: k + 1, n: todo.length }));
       const sf = await checkRun(res, bc, mat);
       const run: DesignRun = { res, ...keys, volume: ds.volume, mode: ds.mode, sfTarget: ds.sfTarget, check: sf == null ? { state: 'error' } : { state: 'done', sf } };
       put(i, {
         state: 'done', run, thumb: renderThumbnail(res.surface), massG: (res.domainMassG ?? res.massG) * res.volumeSolid,
         stiff: res.compliance > 0 ? res.compliance0 / res.compliance : 0, sf: sf ?? null, iterations: res.iterations, seconds: res.seconds,
+        ...(res.hints.length ? { hints: res.hints } : {}),
       });
+    }
+    if (stop || studyAbort.current) break;
     }
     setRunning(null);
     runTopo.current = null;
@@ -1448,6 +1533,23 @@ export function App() {
       setShowPart(true);
       setScreen('study');
     }
+  }
+
+  /**
+   * start field and similarity penalty of a proposal: a seeded noise start, "Von hier weiter" from an earlier
+   * proposal, and the earlier finished proposals of the same combination as the designs to keep away from
+   */
+  function genStart(vs: GenVariant[], p: VariantParams, _k: number): Pick<TopoOptions, 'start' | 'similarTo'> {
+    const out: Pick<TopoOptions, 'start' | 'similarTo'> = {};
+    const from = p.from != null ? fieldOf(vs[p.from]) : null;
+    if (from) out.start = { kind: 'field', field: from, betaStart: GEN_FROM_BETA };
+    else if (p.seed != null) out.start = { kind: 'noise', seed: p.seed, amplitude: GEN_NOISE.amplitude, length: 0 };
+    if (p.similar) {
+      const same = vs.filter((v) => v.state === 'done' && v.params.mode === p.mode && v.params.value === p.value && v.params.rMin === p.rMin
+        && v.params.material === p.material && v.params !== p).map(fieldOf).filter((f): f is DensityField => !!f);
+      if (same.length) out.similarTo = { fields: same, weight: p.similar };
+    }
+    return out;
   }
 
   /** a study variant read from a project: its shape rebuilt from the stored densities */
@@ -1926,6 +2028,7 @@ export function App() {
   // design set-up props shared by the zones (step 5) and the further settings (step 6) of the generative design
   const setupProps = {
     setup: dsetup, onChange: setDsetup, bbox: model ? meshBBox(model.mesh) : null, caseNames,
+    printDir: printed ? nearestAxis(printVec) : null,
     keepTool: tool === 'keep', onKeepTool: (on: boolean) => setTool(on ? 'keep' : 'none'),
     selected: shapeSel, onSelect: setShapeSel, gizmo, onGizmo: setGizmo,
     onImport: (k: 'space' | 'avoid') => {
@@ -2398,6 +2501,16 @@ export function App() {
       </div>
     </>
   );
+  /** time of the study before it starts: the proposals on their grids (and, coarse-then-fine, at most GEN_FINE_MAX fine reruns) */
+  const genEstimate = (() => {
+    if (!gen || !model) return null;
+    const vs = genVariants(genRunParams(), genCtx);
+    if (!vs.length) return null;
+    const cap = dsetup.mode === 'light' ? TOPO_LIGHT_MAX_VOXELS : TOPO_MAX_VOXELS;
+    const vox = Math.min(advanced ? voxelTarget : MODE_TARGET[mode], cap);
+    const est = estimateStudy(vs, vox, mode === 'fast' ? 150 : 300, genRate(), studyParams.coarseFine ? Math.min(GEN_FINE_MAX, vs.length) : 0);
+    return { ...est, n: vs.length };
+  })();
   /** "Generatives Design": the same steps 1–5, then goal and limits, then what varies; a gallery of proposals */
   const genPanel = (
     <>
@@ -2416,11 +2529,11 @@ export function App() {
       <section class={`gen-vary ${model ? '' : 'disabled'}`}>
         <h2><StepIcon name="vary" n={7} />{t('gen.stepVary')} <Info text={t('gen.toggleHelp')} /></h2>
         {advanced ? (
-          <GenSetup params={genParams} onChange={setStudyParams} materials={materials.map((m) => ({ id: m.id, name: matName(m) }))} disabled={!model || !!running} />
+          <GenSetup params={genParams} onChange={setStudyParams} materials={materials.map((m) => ({ id: m.id, name: matName(m) }))} disabled={!model || !!running} cases={caseNames.length} />
         ) : (
           <div class="gd-group gen-count">
-            <span class="gd-label">{t('gen.count')}</span>
-            <div class="seg" role="group" aria-label={t('gen.count')}>
+            <span class="gd-label">{t('gen.nProposals')}</span>
+            <div class="seg" role="group" aria-label={t('gen.nProposals')}>
               {[3, 4, 5, 6].map((n) => (
                 <button key={n} class={genN === n ? 'on' : ''} aria-pressed={genN === n} data-gen-n={n} disabled={!!running} onClick={() => setGenN(n)}>{n}</button>
               ))}
@@ -2428,8 +2541,20 @@ export function App() {
             <small class="muted">{t(`gen.countHelp.${dsetup.mode}`, { list: essentialValues(dsetup.mode, genN).map((v) => (dsetup.mode === 'stiff' ? `${fmt(v * 100, 0)} %` : v.toLocaleString(lang))).join(' · ') })}</small>
           </div>
         )}
+        <label class="check small gen-cf">
+          <input type="checkbox" checked={!!studyParams.coarseFine} disabled={!model || !!running} data-gen-cf
+            onChange={(e) => setStudyParams({ ...studyParams, coarseFine: (e.target as HTMLInputElement).checked })} />
+          {t('gen.coarseFine')} <Info text={t('gen.coarseFineHelp', { n: GEN_FINE_MAX, p: fmt(GEN_COARSE * 100, 0) })} />
+        </label>
+        {genEstimate && (
+          <p class="small muted" data-gen-estimate={Math.round(genEstimate.seconds)}>
+            {studyParams.coarseFine
+              ? t('gen.estimateCf', { t: fmtMin(genEstimate.seconds), all: fmtMin(genEstimate.allFine), n: GEN_FINE_MAX })
+              : t('gen.estimate', { t: fmtMin(genEstimate.seconds), n: genEstimate.n })}
+          </p>
+        )}
         {runBlock(<button class="primary" data-study-run disabled={!model || (advanced && genCount(genParams) < 1)} onClick={() => void runStudy()}>{t('gen.run')}</button>)}
-        <p class="muted small gen-limits" data-gen-limits>{t('gen.limits')}</p>
+        <p class="muted small gen-limits" data-gen-limits>{t(dsetup.overhang ? 'gen.limitsOverhang' : 'gen.limits')}</p>
       </section>
     </>
   );
@@ -2520,7 +2645,7 @@ export function App() {
               onStl={saveDesignStl} on3mf={() => void saveDesign3mf()} onBack={() => setScreen(gen && study ? 'study' : 'edit')} onVerify={shownRun.model === model ? verifyDesign : null}
               onRetarget={!gen && shownRun.model === model && !running ? retargetDesign : null} />
           ) : gen && screen === 'study' && study ? (
-            <GenGallery cards={study.variants} selected={studySel} onSelect={setStudySel} onOpen={(i) => void openVariant(i)}
+            <GenGallery cards={study.variants} groups={genGroups} onContinue={study.model === model && !running ? (add) => void runStudy(add) : null} selected={studySel} onSelect={setStudySel} onOpen={(i) => void openVariant(i)}
               onBack={() => setScreen('edit')} onResume={study.model === model && !running ? () => void runStudy(true) : null} />
           ) : gen ? genPanel : gd ? topoPanel : checkPanel}
         </aside>

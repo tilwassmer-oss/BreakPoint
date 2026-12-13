@@ -64,6 +64,9 @@ export function TopoResultPanel(props: {
             <tr><td>{t('topo.efficiency')} <Info text={t('topo.efficiencyHelp')} /></td><td>{fmt(perMat, 2)} ×</td></tr>
             <tr><td>{t('topo.iterations')}</td><td>{d.iterations} {d.converged ? t('topo.converged') : t('topo.notConverged')}</td></tr>
             <tr><td>{t('topo.grid')}</td><td>{d.voxels.toLocaleString()} · {fmt(d.voxelSize, 2)} mm · {fmt(d.seconds, 0)} s</td></tr>
+            {d.method.overhang && (
+              <tr data-overhang-result><td>{t('topo.overhangResult')}</td><td>{t('topo.overhangDir', { d: `${d.method.overhang.up > 0 ? '+' : '−'}${'XYZ'[d.method.overhang.axis]}` })}</td></tr>
+            )}
           </tbody>
         </table>
         {short && (
@@ -92,7 +95,7 @@ export function TopoResultPanel(props: {
         <h3>{t('topo.limitsTitle')}</h3>
         <ul class="small design-notes">
           <li>{t(light ? 'topo.limit1Light' : 'topo.limit1')}</li>
-          <li>{t('topo.limit2')}</li>
+          <li>{t(d.method.overhang ? 'topo.limit2Overhang' : 'topo.limit2')}</li>
           <li>{t('topo.limit3')}</li>
         </ul>
       </section>

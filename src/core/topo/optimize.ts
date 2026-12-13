@@ -27,7 +27,8 @@ import { MMA } from './mma';
 import { stressPNorm, type StressSpec } from './stress';
 import { symmetrize, type TopoSetup } from './setup';
 import { isoSurface, taubin } from './geometry';
-import { Chain, ConeFilter, FixTags, GaussFilter, Heaviside, TAG_DESIGN, TAG_KEEP, TAG_VOID, type Stage } from './pipeline';
+import { overlap, resample, startDesign, type DensityField, type StartField } from './start';
+import { Chain, ConeFilter, FixTags, GaussFilter, Heaviside, OverhangFilter, TAG_DESIGN, TAG_KEEP, TAG_VOID, type Stage } from './pipeline';
 
 export interface TopoOptions {
   /** objective: 'stiff' = mode A (maximum stiffness for a share of the material), 'light' = mode B (least
@@ -57,6 +58,17 @@ export interface TopoOptions {
   eMin?: number;
   /** MMA move limit (default 0.2 in mode A, 0.05 in mode B: the stress constraint is strongly non-linear) */
   move?: number;
+  /** start field (topo/start.ts; default uniform) */
+  start?: StartField;
+  /**
+   * similarity penalty (generative design): objective + weight · Σ_j S_j, S_j the share of reference design j's
+   * material that the design covers. Pushes a proposal away from those already found.
+   */
+  similarTo?: { fields: DensityField[]; weight: number };
+  /** runTopology: leave out mirror planes of the set-up that supports and loads do not share (hint 'symDropped') */
+  symmetryFit?: boolean;
+  /** overhang filter (Langelaar): build direction, no member leans more than 45° from it (default: the set-up's) */
+  overhang?: { axis: 0 | 1 | 2; up: 1 | -1 } | null;
 }
 
 export interface TopoProgress {
@@ -92,7 +104,7 @@ export interface TopoResult {
   /** total compliance Σ fᵀu (N·mm) of the full part and of the design; stiffness ratio = compliance0 / compliance */
   compliance0: number;
   compliance: number;
-  history: { c: number; v: number; change: number; beta: number; cg: number; sf?: number }[];
+  history: { c: number; v: number; change: number; beta: number; cg: number; sf?: number; sim?: number }[];
   /** objective and, in mode B, target and reached safety factor of the optimisation model (centre stresses of the
    * relaxed design; the analysis of the final shape is the check) */
   mode: 'stiff' | 'light';
@@ -101,9 +113,13 @@ export interface TopoResult {
   iterations: number;
   converged: boolean;
   /** method actually used */
-  method: { optimizer: 'mma' | 'oc'; filter: 'gauss' | 'cone'; rMin: number; projection: boolean; betaEnd: number; eta: number };
+  method: { optimizer: 'mma' | 'oc'; filter: 'gauss' | 'cone'; rMin: number; projection: boolean; betaEnd: number; eta: number; overhang?: { axis: 0 | 1 | 2; up: 1 | -1 } };
   /** how the final mesh was made (worker): 'exact' Boolean with the original, else the iso surface alone */
   geometry?: 'exact' | 'noOriginal' | 'failed';
+  /** start field used (echo of the options; a 'field' start is stored without its densities) */
+  start?: { kind: 'uniform' } | { kind: 'noise'; seed: number; amplitude: number; length: number } | { kind: 'field'; betaStart?: number };
+  /** similarity penalty: largest overlap with a reference design at the end (0 … 1) */
+  similarity?: number;
   /** design surface: iso surface ρ̄ = 0.5 (2× sampled, smoothed); after exactDesign the final mesh, mm */
   surface: { positions: Float32Array; indices: Uint32Array };
 }
@@ -142,13 +158,16 @@ export function defaultTags(L0: Level, keepNodes: Uint8Array): Uint8Array {
 }
 
 /** the density pipeline x → ρ̄ for the options (h: voxel edge, mm) */
-export function makeChain(grid: TopoInput['grid'], elCell: Int32Array, tags: Uint8Array, opt: { filter: 'gauss' | 'cone'; rMin: number; projection: boolean; beta?: number }) {
+export function makeChain(grid: TopoInput['grid'], elCell: Int32Array, tags: Uint8Array,
+  opt: { filter: 'gauss' | 'cone'; rMin: number; projection: boolean; beta?: number; overhang?: { axis: 0 | 1 | 2; up: 1 | -1 } | null }) {
   const n = elCell.length;
   const filter: Stage = opt.filter === 'cone'
     ? new ConeFilter(grid.nx, grid.ny, grid.nz, elCell, opt.rMin / grid.h)
     : new GaussFilter(grid.nx, grid.ny, grid.nz, elCell, opt.rMin / (2 * grid.h));
   const heaviside = opt.projection ? new Heaviside(n, opt.beta ?? 1) : null;
-  const stages: Stage[] = [filter, ...(heaviside ? [heaviside] : []), new FixTags(tags)];
+  // the overhang filter acts on the projected densities; keep and keep-free zones are set after it
+  const overhang = opt.overhang ? new OverhangFilter(grid.nx, grid.ny, grid.nz, elCell, opt.overhang.axis, opt.overhang.up) : null;
+  const stages: Stage[] = [filter, ...(heaviside ? [heaviside] : []), ...(overhang ? [overhang] : []), new FixTags(tags)];
   return { chain: new Chain(stages, n), heaviside };
 }
 
@@ -214,7 +233,8 @@ export function optimizeTopology(inp: TopoInput, opt: TopoOptions, progress?: (p
   if (light && !inp.stress) throw new Error('mode B needs the stress specification');
   const gLim = 1 / Math.max(1e-6, opt.sfTarget ?? 2);
 
-  const { chain, heaviside } = makeChain(grid, L0.elCell, tags, { filter: filterKind, rMin, projection });
+  const overhang = opt.overhang !== undefined ? opt.overhang : opt.setup?.overhang ?? null;
+  const { chain, heaviside } = makeChain(grid, L0.elCell, tags, { filter: filterKind, rMin, projection, overhang });
   // design variables: the elements with tag 1
   const design: number[] = [];
   let vDomain = 0, vKeep = 0, vDesign = 0;
@@ -230,11 +250,30 @@ export function optimizeTopology(inp: TopoInput, opt: TopoOptions, progress?: (p
   const vTarget = target * vDomain;
   const volumeOf = (rho: Float64Array) => { let s = 0; for (let e = 0; e < n; e++) s += elVol[e] * rho[e]; return s; };
 
-  // start: uniform density with the target volume in the design region (keep solid, keep-free void)
+  // start: the target volume in the design region (keep solid, keep-free void), uniform or from the start field
   const x0 = light ? 0.5 : Math.min(1, Math.max(0.05, (vTarget - vKeep) / Math.max(1e-12, vDesign)));
-  const x = new Float64Array(n);
-  for (let e = 0; e < n; e++) x[e] = tags[e] === TAG_KEEP ? 1 : tags[e] === TAG_VOID ? 0 : x0;
+  // a noise length of 0 means the member thickness (the filter smooths finer noise away anyway)
+  const start: StartField = opt.start?.kind === 'noise' && !(opt.start.length > 0) ? { ...opt.start, length: rMin } : opt.start ?? { kind: 'uniform' };
+  const x = startDesign(grid, L0.elCell, tags, elVol, x0, start);
+  if (sym) symmetrize(sym, x);
+  // a start from an earlier design keeps its shape: the projection starts sharper
+  let beta = 1;
+  if (start.kind === 'field' && start.betaStart && heaviside) { beta = Math.min(light ? BETA_MAX_LIGHT : BETA_MAX, start.betaStart); heaviside.beta = beta; }
   let rho = chain.forward(x);
+  // reference designs of the similarity penalty on this grid
+  const simRefs = opt.similarTo?.fields.length && opt.similarTo.weight > 0
+    ? opt.similarTo.fields.map((f) => resample(f, grid, L0.elCell).map((q, e) => (tags[e] === TAG_DESIGN ? Math.min(1, Math.max(0, q)) : 0)))
+    : [];
+  const simW = opt.similarTo?.weight ?? 0;
+  let simNow = 0;
+  /** adds weight · Σ_j ∂S_j/∂ρ̄ to d (scaled), returns Σ_j S_j */
+  const addSim = (d: Float64Array, scale: number) => {
+    if (!simRefs.length) return 0;
+    const o = overlap(rho, simRefs, elVol);
+    for (const ds of o.ds) for (let e = 0; e < n; e++) d[e] += scale * simW * ds[e];
+    simNow = Math.max(...o.s);
+    return o.s.reduce((a, b) => a + b, 0);
+  };
 
   // the full part first: reference compliance and warm start
   const us: (Float64Array | undefined)[] = forces.map(() => undefined);
@@ -256,7 +295,7 @@ export function optimizeTopology(inp: TopoInput, opt: TopoOptions, progress?: (p
   const move0 = opt.move ?? (light ? 0.05 : 0.2);
   let xAcc: Float64Array | null = null, gAcc = Infinity, rejects = 0;
   let cRef: number[] | null = null;
-  let C = C0, change = 1, it = 0, converged = false, beta = 1, betaSince = 0, ok = 0;
+  let C = C0, change = 1, it = 0, converged = false, betaSince = 0, ok = 0;
   const proj = () => projections(grid, L0.elCell, rho);
   // β steps every 40 iterations at most; a smaller budget (fast mode) still reaches β = 16 with time to settle
   const betaEvery = Math.max(10, Math.min(40, Math.floor((maxIter - 20) / 5)));
@@ -294,13 +333,18 @@ export function optimizeTopology(inp: TopoInput, opt: TopoOptions, progress?: (p
       gAcc = gB;
       mma && (mma.move = Math.min(move0, mma.move * 1.2));
       for (let e = 0; e < n; e++) dS[e] = (cn / gLim) * st.dpn[e];
-      chain.backward(dV, gx);
+      // objective: V/V_domain (+ similarity penalty)
+      dF.set(dV);
+      addSim(dF, 1);
+      chain.backward(dF, gx);
       chain.backward(dS, gs);
       if (sym) { symmetrize(sym, gx); symmetrize(sym, gs); }
       for (let j = 0; j < nd; j++) { const e = design[j]; xd[j] = x[e]; df0d[j] = gx[e]; dgd[j] = gs[e]; }
     } else {
       dF.fill(0);
       forces.forEach((_, k) => { const f = weights[k] / cRef![k]; const d = s.dc[k]; for (let e = 0; e < n; e++) dF[e] += f * d[e]; });
+      // the penalty is scaled like the objective (Σ w_k c_k / c_k⁰ ≈ Σ w_k at the start)
+      addSim(dF, weights.reduce((a, b) => a + b, 0));
       chain.backward(dF, gx);
       chain.backward(dV, gv);
       if (sym) { symmetrize(sym, gx); symmetrize(sym, gv); }
@@ -329,7 +373,7 @@ export function optimizeTopology(inp: TopoInput, opt: TopoOptions, progress?: (p
     if (sym) symmetrize(sym, x);
     rho = chain.forward(x);
     const v = volumeOf(rho) / vDomain;
-    history.push({ c: C, v, change, beta, cg, ...(light ? { sf: sfNow } : {}) });
+    history.push({ c: C, v, change, beta, cg, ...(light ? { sf: sfNow } : {}), ...(simRefs.length ? { sim: simNow } : {}) });
     progress?.({
       topoIt: it, topoMax: maxIter, topoC: C / C0, topoVol: v, topoChange: change, topoBeta: beta, ...(light ? { topoSF: sfNow } : {}),
       ...(it % 2 === 1 || change < 0.01 ? { topoProj: proj() } : {}),
@@ -388,8 +432,10 @@ export function optimizeTopology(inp: TopoInput, opt: TopoOptions, progress?: (p
     grid, elCell: Int32Array.from(L0.elCell), rho: rhoOut, passive, tags, target,
     volume: volumeOf(rho) / vDomain, volumeSolid: vSolid / vDomain,
     compliance0: C0, compliance: C, history, iterations: Math.min(it, maxIter), converged,
-    method: { optimizer, filter: filterKind, rMin, projection, betaEnd: beta, eta: heaviside?.eta ?? 0.5 },
+    method: { optimizer, filter: filterKind, rMin, projection, betaEnd: beta, eta: heaviside?.eta ?? 0.5, ...(overhang ? { overhang } : {}) },
     mode: light ? 'light' : 'stiff', ...(light ? { sfTarget: 1 / gLim, sfModel } : {}),
+    start: start.kind === 'field' ? { kind: 'field', ...(start.betaStart ? { betaStart: start.betaStart } : {}) } : start,
+    ...(simRefs.length ? { similarity: Math.max(...overlap(rho, simRefs, elVol).s) } : {}),
     surface: designSurface(grid, L0.elCell, rhoOut, tags),
   };
 }

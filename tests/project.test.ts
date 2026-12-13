@@ -4,6 +4,7 @@ import { DEFAULT_LIMITS } from '../src/core/evaluate';
 import { DEFAULT_MATERIALS } from '../src/core/materials';
 import { evaluateScenario } from '../src/core/whatif';
 import { decodeProject, encodeProject, migrateStudy, packBinary, ProjectError, unpackBinary, type ProjectData, type ProjectVariant } from '../src/app/project';
+import type { GenParams } from '../src/core/gen/variants';
 import { quantize } from '../src/core/gen/variants';
 import { beam, facesWithNormal } from './helpers';
 
@@ -43,15 +44,15 @@ describe('project file', () => {
   it('rejects foreign files', async () => {
     await expect(decodeProject(new Uint8Array([1, 2, 3, 4]))).rejects.toBeInstanceOf(ProjectError);
   });
-  it('keeps a variant study (version 3) and opens older files without one', async () => {
+  it('keeps the generative design (version 4) and opens older files without one', async () => {
     const m = beam(20, 10, 10);
     const base: ProjectData = { name: 'b', mesh: m, bodies: 1, material: DEFAULT_MATERIALS[0], limits: DEFAULT_LIMITS, mode: 'fast', selfWeight: false, supports: [], loads: [], result: null };
     // a project without study (as written by version 2) has none after reading
-    expect((await decodeProject(await encodeProject(base))).study).toBeUndefined();
+    expect((await decodeProject(await encodeProject(base))).gen).toBeUndefined();
     const n = 8;
     const rho = Float32Array.from({ length: n }, (_, i) => i / (n - 1));
     const v: ProjectVariant = {
-      params: { mode: 'stiff', value: 0.25, rMin: null, material: 'pla' }, materialName: 'PLA', state: 'done', massG: 3.2, stiff: 0.8, sf: 2.4,
+      params: { mode: 'stiff', value: 0.25, rMin: null, material: 'pla', seed: 7, weights: [1, 0.5], symmetry: [false, true, false], space: 'box', similar: 0.5, from: 0, fine: true, overhang: { axis: 2, up: 1 } }, materialName: 'PLA', state: 'done', massG: 3.2, stiff: 0.8, sf: 2.4,
       stored: {
         volume: 0.25, sfTarget: 2,
         res: {
@@ -64,14 +65,27 @@ describe('project file', () => {
     };
     const bad = { ...v, params: { ...v.params, mode: 'x' } } as unknown as ProjectVariant;
     const broken: ProjectVariant = { ...v, stored: { ...v.stored!, res: { ...v.stored!.res, rhoQ: new Uint8Array(3) } } };
-    const q = await decodeProject(await encodeProject({ ...base, study: [v, bad, broken, { ...v, state: 'queued', stored: undefined }] }));
-    expect(q.study).toHaveLength(3);
-    expect(q.study![0].stored!.res.rhoQ).toEqual(v.stored!.res.rhoQ);
-    expect(q.study![0].sf).toBe(2.4);
+    const params: GenParams = { mode: 'stiff', values: [0.25, 0.35], rMins: [null], materials: ['pla'], diversity: { count: 3, seed: 11, vary: { seed: true, weights: false, symmetry: true, space: false, similar: true } } };
+    const q = await decodeProject(await encodeProject({ ...base, gen: { params, variants: [v, bad, broken, { ...v, state: 'queued', stored: undefined }] } }));
+    const st = q.gen!.variants;
+    expect(q.gen!.params).toEqual(params);
+    expect(st).toHaveLength(3);
+    expect(st[0].params).toEqual(v.params);
+    expect(st[0].stored!.res.rhoQ).toEqual(v.stored!.res.rhoQ);
+    expect(st[0].sf).toBe(2.4);
     // densities that do not fit the grid: the variant stays listed but can no longer be opened
-    expect(q.study![1].state).toBe('failed');
-    expect(q.study![1].stored).toBeUndefined();
-    expect(q.study![2].state).toBe('queued');
+    expect(st[1].state).toBe('failed');
+    expect(st[1].stored).toBeUndefined();
+    expect(st[2].state).toBe('queued');
     expect(migrateStudy('nope')).toBeUndefined();
+    // a version-3 file (keys designSetup and study) is migrated
+    const doc3 = { format: 'breakpoint', version: 3, ...base, designSetup: { mode: 'light', volume: 0.3, sfTarget: 3 }, study: [v] };
+    const gz = new Uint8Array(await new Response(new Blob([packBinary(doc3) as BlobPart]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer());
+    const q3 = await decodeProject(gz);
+    expect(q3.gen!.variants).toHaveLength(1);
+    expect(q3.gen!.variants[0].stored!.res.rhoQ).toEqual(v.stored!.res.rhoQ);
+    expect(q3.gen!.params).toBeUndefined();
+    expect(q3.topoSetup!.mode).toBe('light');
+    expect(q3.topoSetup!.sfTarget).toBe(3);
   });
 });

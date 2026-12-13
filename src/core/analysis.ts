@@ -459,7 +459,7 @@ export type TopologyResult = TopoResult & {
   domainMassG: number;
 };
 
-export type TopoHint = 'avoidHitsBc' | 'symUnpaired' | 'symBc' | 'rMinCoarse';
+export type TopoHint = 'avoidHitsBc' | 'symUnpaired' | 'symBc' | 'symDropped' | 'rMinCoarse';
 
 /**
  * Generative design (stage 1): the same set-up as runAnalysis (voxels, supports, loads, solver), then a
@@ -832,11 +832,18 @@ function analysisImpl(inp: AnalysisInput, progress: ProgressFn, opts: RunOptions
       if (tr.hints.includes('noDesign')) throw new AnalysisError('noDesign');
       if (tr.hints.includes('avoidHitsBc')) hints.push('avoidHitsBc');
       tags = tr.tags;
-      if (setup.symmetry.some(Boolean)) {
-        const mg = mirrorGroups(tgrid, L0.elCell, tags, setup.symmetry);
+      // generative design: a mirror plane that the supports and loads do not share is left out instead of forcing it
+      let planes = setup.symmetry;
+      if (topo.symmetryFit && planes.some(Boolean)) {
+        const fit = planes.map((on, d) => on && bcSymmetric(tgrid, L0.nodeGrid, keep, L0.elCell, [d === 0, d === 1, d === 2])) as [boolean, boolean, boolean];
+        if (fit.some((f, d) => f !== planes[d])) hints.push('symDropped');
+        planes = fit;
+      }
+      if (planes.some(Boolean)) {
+        const mg = mirrorGroups(tgrid, L0.elCell, tags, planes);
         symmetry = mg.groups;
         if (mg.unpaired > 0) hints.push('symUnpaired');
-        if (!bcSymmetric(tgrid, L0.nodeGrid, keep, L0.elCell, setup.symmetry)) hints.push('symBc');
+        if (!bcSymmetric(tgrid, L0.nodeGrid, keep, L0.elCell, planes)) hints.push('symBc');
       }
     }
     // weights of the loaded cases (forces holds only those)

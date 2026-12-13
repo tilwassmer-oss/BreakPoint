@@ -228,3 +228,111 @@ export class FixTags implements Stage {
     for (let e = 0; e < dOut.length; e++) dIn[e] = t[e] === TAG_DESIGN ? dOut[e] : 0;
   }
 }
+
+/**
+ * Overhang filter for additive manufacturing (Langelaar 2016, 2D; 2017, 3D): an element can only be printed as solid
+ * as the elements that carry it in the layer below. Layer by layer from the build plate,
+ *   ξ_i = smin(x_i, Ξ_i),   Ξ_i = smax(ξ_j, j ∈ S_i),
+ * S_i the element directly below and its four face neighbours in that layer (a 45° overhang limit for cubic voxels),
+ * smax(ξ) = (Σ ξ_j^P)^(1/Q) with Q = P + ln|S| / ln ξ₀ (so that |S| supports at ξ₀ carry ξ₀), and
+ * smin(x, Ξ) = ½ (x + Ξ − √((x − Ξ)² + ε) + √ε). Cells outside the domain carry nothing; the lowest layer of the
+ * domain sits on the plate (ξ = x). The sensitivities follow the layers backwards (adjoint, Langelaar 2017 eq. 12).
+ */
+export class OverhangFilter implements Stage {
+  readonly name = 'overhang';
+  static readonly P = 40;
+  static readonly XI0 = 0.5;
+  static readonly EPS = 1e-4;
+  private readonly Q: number;
+  /** elements in layer order (from the plate up) */
+  private readonly order: Int32Array;
+  /** the (up to 5) supporting elements of every element, −1 = none; and of the plate layer all −1 */
+  private readonly sup: Int32Array;
+  private readonly onPlate: Uint8Array;
+  private xi: Float64Array;
+  private xin: Float64Array;
+  private Xi: Float64Array;
+  private sumP: Float64Array;
+
+  /** axis: build direction (0 x, 1 y, 2 z); up: +1 the part grows towards larger indices, −1 towards smaller */
+  constructor(nx: number, ny: number, nz: number, elCell: Int32Array, readonly axis: 0 | 1 | 2, readonly up: 1 | -1) {
+    const n = elCell.length;
+    const dims = [nx, ny, nz];
+    const cellEl = new Int32Array(nx * ny * nz).fill(-1);
+    for (let e = 0; e < n; e++) cellEl[elCell[e]] = e;
+    const ijk = (c: number) => [c % nx, Math.floor(c / nx) % ny, Math.floor(c / (nx * ny))];
+    const at = (p: number[]) => (p[0] < 0 || p[1] < 0 || p[2] < 0 || p[0] >= nx || p[1] >= ny || p[2] >= nz ? -1 : cellEl[p[0] + nx * (p[1] + ny * p[2])]);
+    // layer index counted from the plate
+    const layer = new Int32Array(n);
+    let lo = Infinity;
+    for (let e = 0; e < n; e++) {
+      const p = ijk(elCell[e]);
+      layer[e] = up === 1 ? p[axis] : dims[axis] - 1 - p[axis];
+      lo = Math.min(lo, layer[e]);
+    }
+    const nl = dims[axis];
+    const count = new Int32Array(nl + 1);
+    for (let e = 0; e < n; e++) count[layer[e] + 1]++;
+    for (let l = 0; l < nl; l++) count[l + 1] += count[l];
+    const fill = Int32Array.from(count);
+    this.order = new Int32Array(n);
+    for (let e = 0; e < n; e++) this.order[fill[layer[e]]++] = e;
+    const [a1, a2] = [0, 1, 2].filter((d) => d !== axis);
+    this.sup = new Int32Array(n * 5).fill(-1);
+    this.onPlate = new Uint8Array(n);
+    for (let e = 0; e < n; e++) {
+      if (layer[e] === lo) { this.onPlate[e] = 1; continue; }
+      const p = ijk(elCell[e]);
+      const below = p.slice();
+      below[axis] -= up;
+      const nb = [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]];
+      nb.forEach(([d1, d2], k) => {
+        const q = below.slice();
+        q[a1] += d1; q[a2] += d2;
+        this.sup[e * 5 + k] = at(q);
+      });
+    }
+    this.Q = OverhangFilter.P + Math.log(5) / Math.log(OverhangFilter.XI0);
+    this.xi = new Float64Array(n);
+    this.xin = new Float64Array(n);
+    this.Xi = new Float64Array(n);
+    this.sumP = new Float64Array(n);
+  }
+
+  forward(inp: Float64Array, out: Float64Array): void {
+    const { order, sup, onPlate, xi, Xi, sumP, Q } = this;
+    const P = OverhangFilter.P, eps = OverhangFilter.EPS, se = Math.sqrt(eps);
+    this.xin.set(inp);
+    for (let k = 0; k < order.length; k++) {
+      const e = order[k];
+      if (onPlate[e]) { xi[e] = inp[e]; continue; }
+      let s = 0;
+      for (let q = 0; q < 5; q++) { const j = sup[e * 5 + q]; if (j >= 0) s += xi[j] ** P; }
+      sumP[e] = s;
+      const X = s > 0 ? s ** (1 / Q) : 0;
+      Xi[e] = X;
+      const d = inp[e] - X;
+      xi[e] = 0.5 * (inp[e] + X - Math.sqrt(d * d + eps) + se);
+    }
+    out.set(xi);
+  }
+
+  backward(dOut: Float64Array, dIn: Float64Array): void {
+    const { order, sup, onPlate, xi, xin, Xi, sumP, Q } = this;
+    const P = OverhangFilter.P, eps = OverhangFilter.EPS;
+    // μ = total derivative with respect to ξ, accumulated from the layers above (reverse layer order)
+    const mu = Float64Array.from(dOut);
+    for (let k = order.length - 1; k >= 0; k--) {
+      const e = order[k];
+      if (onPlate[e]) { dIn[e] = mu[e]; continue; }
+      const d = xin[e] - Xi[e];
+      const r = d / Math.sqrt(d * d + eps);
+      dIn[e] = mu[e] * 0.5 * (1 - r);
+      const dXi = mu[e] * 0.5 * (1 + r);
+      const s = sumP[e];
+      if (s <= 1e-300 || dXi === 0) continue;
+      const f = dXi * (1 / Q) * s ** (1 / Q - 1) * P;
+      for (let q = 0; q < 5; q++) { const j = sup[e * 5 + q]; if (j >= 0) mu[j] += f * xi[j] ** (P - 1); }
+    }
+  }
+}

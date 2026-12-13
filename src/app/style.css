@@ -970,3 +970,33 @@ html.dark .start-card.sc-topo { --c: #e9c260; --cs: #2a2418; background: linear-
 html.dark .start-card.sc-gen { --c: #f28dbd; --cs: #2c1c24; background: linear-gradient(160deg, var(--panel) 60%, #231c2c); }
 @media (max-width: 1000px) and (min-width: 761px) { .start-cards { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; } .start-card { padding: 16px; } }
 @media (max-width: 760px) { .start-cards { grid-template-columns: 1fr; } .start { justify-content: flex-start; overflow-y: auto; } }
+
+/* generative design, phase 2: shape variety and groups */
+.gen-div { display: flex; flex-direction: column; gap: 4px; margin-top: 6px; }
+.gen-div-count { display: flex; }
+.gen-div-count button { flex: 1; }
+.gen-div-vary { display: flex; flex-direction: column; gap: 2px; padding: 4px 0 0 2px; }
+.gen-div-vary .gd-inline input { width: 6em; }
+.gen-tags { display: block; line-height: 1.3; }
+.gen-no { color: var(--accent); margin-right: 2px; }
+.study-card.member { margin-left: 18px; opacity: 0.92; }
+.study-card .gen-similar { margin: 2px 0 0 8px; }
+
+/* generative design, phase 3: act on a proposal, filters, comparison */
+.gen-act { margin: 8px 0; padding: 8px 10px; border: 1px solid var(--accent-line); border-radius: 10px; background: var(--accent-soft); display: flex; flex-direction: column; gap: 6px; }
+.gen-act .row { gap: 6px; flex-wrap: wrap; }
+.gen-cont { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.gen-cont input { width: 5.5em; }
+.gen-filter { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 8px 0; }
+.gen-cmp { margin: 2px 0 0 8px; }
+.gen-compare { margin: 8px 0; padding: 8px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); overflow-x: auto; }
+.gen-compare-head { justify-content: space-between; align-items: center; }
+.gen-compare table { border-collapse: collapse; width: 100%; }
+.gen-compare th, .gen-compare td { padding: 3px 6px; text-align: left; vertical-align: top; border-bottom: 1px solid var(--line); }
+.gen-compare td.best { font-weight: 700; color: var(--accent); }
+.gen-compare-pic { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 2px; border: 1px solid var(--line); border-radius: 8px; background: var(--subtle); cursor: pointer; }
+.gen-cf { margin-top: 8px; }
+
+/* phase 4: overhang filter */
+.gd-overhang-dir { display: flex; margin: 6px 0 4px; }
+.gd-overhang-dir button { flex: 1; padding-left: 0; padding-right: 0; }
