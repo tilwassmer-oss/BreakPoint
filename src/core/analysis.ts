@@ -828,7 +828,8 @@ function analysisImpl(inp: AnalysisInput, progress: ProgressFn, opts: RunOptions
     let tags: Uint8Array | undefined;
     let symmetry: Int32Array[] | undefined;
     if (setup) {
-      const tr = computeTags({ grid: tgrid, elCell: L0.elCell, elNodes: L0.elNodes, keepNodes: keep, partOcc, part: mesh }, setup);
+      const tr = computeTags({ grid: tgrid, elCell: L0.elCell, elNodes: L0.elNodes, keepNodes: keep, partOcc, part: mesh,
+        bcTris: [...supports.flatMap((sp) => sp.triangles), ...activeLoads.flatMap((l) => l.triangles)] }, setup);
       if (tr.hints.includes('noDesign')) throw new AnalysisError('noDesign');
       if (tr.hints.includes('avoidHitsBc')) hints.push('avoidHitsBc');
       tags = tr.tags;

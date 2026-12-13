@@ -24,7 +24,8 @@ export interface TopoSetup {
   /** weight per load case (index = case), default 1 */
   weights: number[];
   /** design space: the part only, its bounding box grown by `offset` mm, or the part united with an extra body */
-  space: { kind: 'part' } | { kind: 'box'; offset: number } | { kind: 'body'; name: string; mesh: TriMesh };
+  space: { kind: 'part' } | { kind: 'box'; offset: number; /** explicit bounds (mm); absent: the part's bounding box grown by offset */ min?: Vec3; max?: Vec3 }
+    | { kind: 'body'; name: string; mesh: TriMesh };
   keep: {
     /** zone around supports and loads */
     auto: boolean;
@@ -34,8 +35,15 @@ export interface TopoSetup {
     faces: { triangles: number[]; thickness: number }[];
     /** keep the whole original surface */
     surface: boolean;
+    /** keep the whole original part solid (design from nothing: the connectors) */
+    part?: boolean;
   };
-  avoid: { shapes: AvoidShape[]; bodies: { name: string; mesh: TriMesh }[] };
+  avoid: {
+    shapes: AvoidShape[];
+    bodies: { name: string; mesh: TriMesh }[];
+    /** free space in front of the support and load faces, mm (bores, mating faces); null / absent: none */
+    clear?: number | null;
+  };
   /** mirror planes through the centre of the design space, normal along x / y / z */
   symmetry: [boolean, boolean, boolean];
   /** printable without supports: build direction (axis, +1 / −1); members lean at most 45° (Langelaar filter) */
@@ -70,7 +78,12 @@ export function migrateTopoSetup(raw: unknown, volume?: number): TopoSetup {
   const o = r.overhang as Record<string, unknown> | null | undefined;
   if (o && (o.axis === 0 || o.axis === 1 || o.axis === 2) && (o.up === 1 || o.up === -1)) out.overhang = { axis: o.axis, up: o.up };
   const s = r.space as TopoSetup['space'] | undefined;
-  if (s?.kind === 'box') out.space = { kind: 'box', offset: num(s.offset, 0, 1e4, 5) };
+  if (s?.kind === 'box') {
+    out.space = { kind: 'box', offset: num(s.offset, 0, 1e4, 5) };
+    const v3 = (x: unknown) => (Array.isArray(x) && x.length === 3 && x.every((q) => typeof q === 'number' && Number.isFinite(q)) ? (x.slice() as Vec3) : null);
+    const lo = v3(s.min), hi = v3(s.max);
+    if (lo && hi && [0, 1, 2].every((d) => hi[d] > lo[d])) { out.space.min = lo; out.space.max = hi; }
+  }
   else if (s?.kind === 'body' && s.mesh?.positions && s.mesh.indices) out.space = { kind: 'body', name: String(s.name ?? ''), mesh: s.mesh };
   const k = r.keep as Partial<TopoSetup['keep']> | undefined;
   if (k) {
@@ -79,6 +92,7 @@ export function migrateTopoSetup(raw: unknown, volume?: number): TopoSetup {
       autoThickness: typeof k.autoThickness === 'number' && k.autoThickness > 0 ? k.autoThickness : null,
       faces: Array.isArray(k.faces) ? k.faces.filter((f) => f && f.triangles).map((f) => ({ triangles: Array.from(f.triangles), thickness: num(f.thickness, 0, 1e3, 1) })) : [],
       surface: !!k.surface,
+      ...(k.part ? { part: true } : {}),
     };
   }
   const a = r.avoid as Partial<TopoSetup['avoid']> | undefined;
@@ -86,6 +100,7 @@ export function migrateTopoSetup(raw: unknown, volume?: number): TopoSetup {
     out.avoid = {
       shapes: Array.isArray(a.shapes) ? a.shapes.filter((x) => x && (x.kind === 'box' || x.kind === 'cyl')) : [],
       bodies: Array.isArray(a.bodies) ? a.bodies.filter((b) => b?.mesh?.positions && b.mesh.indices) : [],
+      ...(typeof a.clear === 'number' && a.clear > 0 ? { clear: Math.min(a.clear, 1e4) } : {}),
     };
   }
   return out;
@@ -93,13 +108,14 @@ export function migrateTopoSetup(raw: unknown, volume?: number): TopoSetup {
 
 /** is the set-up anything but the stage-1 default (then the extended path is used) */
 export function setupIsDefault(s: TopoSetup): boolean {
-  return s.space.kind === 'part' && s.keep.auto && s.keep.autoThickness == null && !s.keep.faces.length && !s.keep.surface
-    && !s.avoid.shapes.length && !s.avoid.bodies.length && !s.symmetry.some(Boolean) && !s.overhang;
+  return s.space.kind === 'part' && s.keep.auto && s.keep.autoThickness == null && !s.keep.faces.length && !s.keep.surface && !s.keep.part
+    && !s.avoid.shapes.length && !s.avoid.clear && !s.avoid.bodies.length && !s.symmetry.some(Boolean) && !s.overhang;
 }
 
 /** the mesh that bounds the design space (null: the part itself) */
 export function designSpaceMesh(part: TriMesh, s: TopoSetup): TriMesh | null {
   if (s.space.kind === 'box') {
+    if (s.space.min && s.space.max) return boxMesh(s.space.min, s.space.max);
     const bb = meshBBox(part), o = s.space.offset;
     return boxMesh([bb.min[0] - o, bb.min[1] - o, bb.min[2] - o], [bb.max[0] + o, bb.max[1] + o, bb.max[2] + o]);
   }
@@ -181,6 +197,8 @@ export interface TagInput {
   /** cells inside the original part (the part's own voxels; for the surface option) */
   partOcc: Uint8Array;
   part: TriMesh;
+  /** triangles of the part under supports and loads (for the free space in front of them) */
+  bcTris?: ArrayLike<number>;
 }
 
 export interface TagResult {
@@ -247,6 +265,43 @@ export function computeTags(inp: TagInput, s: TopoSetup): TagResult {
       }
     }
   }
+  if (s.keep.part) for (let e = 0; e < n; e++) if (partOcc[elCell[e]]) tags[e] = TAG_KEEP;
+  // free space in front of the support and load faces: from points on each face, walk outward along its normal
+  // up to the depth or until the walk enters the part again (a bore is cleared from all sides up to its axis)
+  const cleared = new Uint8Array(n);
+  if (s.avoid.clear && inp.bcTris?.length) {
+    const depth = s.avoid.clear, step = h / 2;
+    const P2 = part.positions, I2 = part.indices;
+    const seen = new Set<number>();
+    for (let q = 0; q < inp.bcTris.length; q++) {
+      const t: number = inp.bcTris[q];
+      if (seen.has(t)) continue;
+      seen.add(t);
+      const A: number[] = [0, 1, 2].map((d): number => P2[I2[t * 3] * 3 + d]), B: number[] = [0, 1, 2].map((d): number => P2[I2[t * 3 + 1] * 3 + d]), C: number[] = [0, 1, 2].map((d): number => P2[I2[t * 3 + 2] * 3 + d]);
+      const u = [B[0] - A[0], B[1] - A[1], B[2] - A[2]], v = [C[0] - A[0], C[1] - A[1], C[2] - A[2]];
+      const nn = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+      const len = Math.hypot(nn[0], nn[1], nn[2]);
+      if (!(len > 0)) continue;
+      for (let d = 0; d < 3; d++) nn[d] /= len;
+      const edge = Math.max(Math.hypot(u[0], u[1], u[2]), Math.hypot(v[0], v[1], v[2]), Math.hypot(C[0] - B[0], C[1] - B[1], C[2] - B[2]));
+      const m = Math.max(1, Math.ceil(edge / step));
+      for (let a = 0; a <= m; a++) for (let b = 0; a + b <= m; b++) {
+        const wa = a / m, wb = b / m;
+        const p: number[] = [0, 1, 2].map((d): number => A[d] + wa * u[d] + wb * v[d]);
+        let left = false;
+        for (let s2 = step / 2; s2 <= depth; s2 += step) {
+          const x: number[] = [0, 1, 2].map((d): number => Math.floor((p[d] + nn[d] * s2 - origin[d]) / h));
+          if (x[0] < 0 || x[1] < 0 || x[2] < 0 || x[0] >= nx || x[1] >= ny || x[2] >= grid.nz) break;
+          const c = x[0] + nx * (x[1] + ny * x[2]);
+          if (partOcc[c]) { if (left) break; continue; }
+          left = true;
+          const e = cellEl[c];
+          if (e >= 0) cleared[e] = 1;
+        }
+      }
+    }
+    for (let e = 0; e < n; e++) if (cleared[e]) tags[e] = TAG_VOID;
+  }
   // keep free
   for (const sh of s.avoid.shapes) for (let e = 0; e < n; e++) if (insideShape(sh, centre(elCell[e]))) tags[e] = TAG_VOID;
   for (const b of s.avoid.bodies) {
@@ -256,7 +311,7 @@ export function computeTags(inp: TagInput, s: TopoSetup): TagResult {
   const hints: TagResult['hints'] = [];
   let hit = false, design = 0;
   for (let e = 0; e < n; e++) {
-    if (bcEl[e] && tags[e] === TAG_VOID) hit = true;
+    if (bcEl[e] && tags[e] === TAG_VOID && !cleared[e]) hit = true;
     if (tags[e] === TAG_DESIGN) design++;
   }
   if (hit) hints.push('avoidHitsBc');
