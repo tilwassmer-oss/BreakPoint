@@ -5,10 +5,10 @@
 import { describe, expect, it } from 'vitest';
 import { runTopology } from '../src/core/analysis';
 import { DEFAULT_MATERIALS } from '../src/core/materials';
-import { makeChain } from '../src/core/topo/optimize';
+import { makeChain, SIM_FREE } from '../src/core/topo/optimize';
 import { TAG_DESIGN, TAG_KEEP, TAG_VOID } from '../src/core/topo/pipeline';
 import { matchVolume, mulberry32, overlap, resample, startDesign, type DensityField } from '../src/core/topo/start';
-import { clusterByIoU, iou, iouMatrix, paretoOrder, solidMask } from '../src/core/gen/cluster';
+import { clusterByIoU, IOU_SAME, iou, iouMatrix, paretoOrder, solidMask } from '../src/core/gen/cluster';
 import { GEN_MAX, genCount, genVariants, latinHypercube, paretoFront } from '../src/core/gen/variants';
 import { beam, facesWithNormal } from './helpers';
 
@@ -136,13 +136,16 @@ describe('similarity penalty', () => {
     expect(c.start).toEqual({ kind: 'noise', seed: 5, amplitude: 0.3, length: 2 });
     for (const r of [b, c]) expect(Math.abs(r.volume - 0.4)).toBeLessThan(0.01);
     const iouB = iouMatrix([a, b])[0][1];
-    expect(b.similarity!).toBeLessThan(0.9);
-    expect(iouB).toBeLessThan(0.85);
+    // only the overlap above SIM_FREE costs: the second design covers about that share of the first
+    expect(b.similarity!).toBeLessThan(SIM_FREE + 0.1);
+    expect(a.similarity).toBeUndefined();
+    expect(iouB).toBeLessThan(0.95);
     // the penalty costs stiffness, but not much
     expect(b.compliance / a.compliance).toBeLessThan(1.5);
     // "Von hier weiter": a sharp field start from a reproduces it closely in few iterations
     const d = runTopology(inp, { volume: 0.4, maxIter: 30, start: { kind: 'field', field: a, betaStart: 8 } }, () => {});
-    expect(iouMatrix([a, d])[0][1]).toBeGreaterThan(0.85);
+    // it stays in the same shape group of the gallery
+    expect(iouMatrix([a, d])[0][1]).toBeGreaterThan(IOU_SAME);
     expect(d.compliance / a.compliance).toBeLessThan(1.1);
   }, 120000);
 });

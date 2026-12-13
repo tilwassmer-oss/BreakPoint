@@ -2,14 +2,18 @@ import { describe, expect, it } from 'vitest';
 import { dequantize, paretoFront, quantize, GEN_MAX, genCount, genVariants, essentialValues } from '../src/core/gen/variants';
 
 describe('Generative design: variants, Pareto front, stored densities', () => {
-  it('combines values × rMin × material, at most 12', () => {
+  it('combines values × rMin × material, at most GEN_MAX', () => {
     const v = genVariants({ mode: 'stiff', values: [0.5, 0.15, 0.25], rMins: [null, 2], materials: ['pla'] });
     expect(v.length).toBe(6);
     expect(v.map((x) => x.value)).toEqual([0.15, 0.25, 0.5, 0.15, 0.25, 0.5]);
     expect(v[3].rMin).toBe(2);
     const big = { mode: 'light' as const, values: [1.5, 2, 3], rMins: [null, 2], materials: ['a', 'b', 'c'] };
     expect(genCount(big)).toBe(18);
-    expect(genVariants(big).length).toBe(GEN_MAX);
+    expect(genVariants(big).length).toBe(18);
+    // three shapes per combination would be 54: capped
+    const many = { ...big, diversity: { count: 3, seed: 1, vary: { seed: true, weights: false, symmetry: false, space: false, similar: true } } };
+    expect(genCount(many)).toBe(54);
+    expect(genVariants(many).length).toBe(GEN_MAX);
   });
 
   it('marks the variants no other beats in mass and safety', () => {

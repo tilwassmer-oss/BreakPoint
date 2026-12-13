@@ -2509,7 +2509,7 @@ export function App() {
     const cap = dsetup.mode === 'light' ? TOPO_LIGHT_MAX_VOXELS : TOPO_MAX_VOXELS;
     const vox = Math.min(advanced ? voxelTarget : MODE_TARGET[mode], cap);
     const est = estimateStudy(vs, vox, mode === 'fast' ? 150 : 300, genRate(), studyParams.coarseFine ? Math.min(GEN_FINE_MAX, vs.length) : 0);
-    return { ...est, n: vs.length };
+    return { ...est, n: vs.length, fine: studyParams.coarseFine ? Math.min(GEN_FINE_MAX, vs.length) : 0 };
   })();
   /** "Generatives Design": the same steps 1–5, then goal and limits, then what varies; a gallery of proposals */
   const genPanel = (
@@ -2548,9 +2548,11 @@ export function App() {
         </label>
         {genEstimate && (
           <p class="small muted" data-gen-estimate={Math.round(genEstimate.seconds)}>
-            {studyParams.coarseFine
-              ? t('gen.estimateCf', { t: fmtMin(genEstimate.seconds), all: fmtMin(genEstimate.allFine), n: GEN_FINE_MAX })
-              : t('gen.estimate', { t: fmtMin(genEstimate.seconds), n: genEstimate.n })}
+            {!studyParams.coarseFine
+              ? t('gen.estimate', { t: fmtMin(genEstimate.seconds), n: genEstimate.n })
+              : genEstimate.seconds > 0.85 * genEstimate.allFine
+                ? t('gen.estimateCfNoGain', { t: fmtMin(genEstimate.seconds), all: fmtMin(genEstimate.allFine) })
+                : t('gen.estimateCf', { t: fmtMin(genEstimate.seconds), all: fmtMin(genEstimate.allFine), n: genEstimate.fine })}
           </p>
         )}
         {runBlock(<button class="primary" data-study-run disabled={!model || (advanced && genCount(genParams) < 1)} onClick={() => void runStudy()}>{t('gen.run')}</button>)}

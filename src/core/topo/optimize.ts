@@ -62,7 +62,7 @@ export interface TopoOptions {
   eMin?: number;
   /** MMA move limit (default 0.2 in mode A, 0.05 in mode B: the stress constraint is strongly non-linear) */
   move?: number;
-  /** Galerkin coarse levels in the solver (default true; false = averaged weights, for comparisons) */
+  /** Galerkin coarse levels in the solver (default: mode A yes, mode B no; false = averaged weights) */
   galerkin?: boolean;
   /** start field (topo/start.ts; default uniform) */
   start?: StartField;
@@ -289,7 +289,9 @@ export function optimizeTopology(inp: TopoInput, opt: TopoOptions, progress?: (p
     return simW * pen;
   };
 
-  if (opt.galerkin !== false) useGalerkin(levels);
+  // Galerkin coarse levels: mode A only. Mode B swings around the stress limit at β = 8 and its end point depends on
+  // small solver differences; with the averaged levels it is the validated set-up (tests/topostress.test.ts).
+  if (opt.galerkin ?? !light) useGalerkin(levels);
   // the full part first: reference compliance and warm start
   const us: (Float64Array | undefined)[] = forces.map(() => undefined);
   const full = compliances(levels, base, forces, new Float64Array(n).fill(1), penal, us, 1e-6);
@@ -310,6 +312,7 @@ export function optimizeTopology(inp: TopoInput, opt: TopoOptions, progress?: (p
   const move0 = opt.move ?? (light ? 0.05 : 0.2);
   let xAcc: Float64Array | null = null, gAcc = Infinity, rejects = 0;
   let cRef: number[] | null = null;
+  let bestB: { v: number; x: Float64Array } | null = null;
   let C = C0, change = 1, it = 0, converged = false, betaSince = 0, ok = 0, flat = 0, fPrev = Infinity;
   const proj = () => projections(grid, L0.elCell, rho);
   // β steps every 40 iterations at most; a smaller budget (fast mode) still reaches β = 16 with time to settle
@@ -332,6 +335,12 @@ export function optimizeTopology(inp: TopoInput, opt: TopoOptions, progress?: (p
       cn = cn === 0 ? cNew : 0.5 * cNew + 0.5 * cn;
       sfNow = st.maxG > 0 ? 1 / st.maxG : Infinity;
       gB = (cn * st.pn) / gLim - 1;
+      // at the sharpest projection the iterates can keep swinging around the stress limit: remember the lightest
+      // design that met it, the result is that one and not just the last iterate
+      if ((!projection || beta >= betaMax) && betaSince >= 3 && st.maxG <= gLim * 1.005) {
+        const vNow = volumeOf(rho) / vDomain;
+        if (!bestB || vNow < bestB.v) bestB = { v: vNow, x: Float64Array.from(x) };
+      }
       g = gB;
       if (xAcc && mma && gB > Math.max(0.05, gAcc + 0.25) && rejects < 6) {
         // back to the last accepted design with half the move limit; solve it again next iteration
@@ -400,11 +409,11 @@ export function optimizeTopology(inp: TopoInput, opt: TopoOptions, progress?: (p
     const feasible = light ? gB <= 0.01 : volumeOf(rho) / vTarget - 1 <= 1e-3;
     ok = (!projection || beta >= betaMax) && change < 0.01 && feasible ? ok + 1 : 0;
     if (ok >= 5) { converged = true; break; }
-    // at the sharpest projection single grey elements can keep flipping although the shape is done: the objective
-    // (compliance, or mass in mode B) changing by less than 0.1 % for 10 iterations also counts as settled
-    const fNow = light ? v : C;
-    flat = (!projection || beta >= betaMax) && feasible && Math.abs(fNow - fPrev) <= 1e-3 * Math.abs(fPrev) ? flat + 1 : 0;
-    fPrev = fNow;
+    // mode A, at the sharpest projection: single grey elements can keep flipping although the shape is done, so the
+    // compliance changing by less than 0.1 % for 10 iterations also counts as settled. Not in mode B: there the mass
+    // settles before the grey members do, and the binary shape would miss the stress limit.
+    flat = !light && (!projection || beta >= betaMax) && feasible && Math.abs(C - fPrev) <= 1e-3 * Math.abs(fPrev) ? flat + 1 : 0;
+    fPrev = C;
     if (flat >= 10 && betaSince >= 10) { converged = true; break; }
     betaSince++;
     // no step in the last iterations: the volume needs a few iterations to settle after a step
@@ -430,6 +439,11 @@ export function optimizeTopology(inp: TopoInput, opt: TopoOptions, progress?: (p
       rho = chain.forward(x);
       if (volumeOf(rho) > vTarget) lo = heaviside.eta; else hi = heaviside.eta;
     }
+  }
+  // mode B: the lightest iterate that held the stress limit, if the last one is heavier or does not hold it
+  if (light && bestB && !(converged && gB <= 0.01 && volumeOf(rho) / vDomain <= bestB.v)) {
+    x.set(bestB.x);
+    rho = chain.forward(x);
   }
   // mirror images bit-identical (the filter over a voxelised domain is symmetric only up to round-off)
   if (sym) { rho = Float64Array.from(rho); symmetrize(sym, rho); }
