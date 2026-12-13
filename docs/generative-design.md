@@ -128,7 +128,21 @@ Calibration of the new penalty (`free = 0.6`; b: one earlier design, c: two earl
   `printcheck.genRate`). With "Erst grob, dann fein" the estimate assumes the worst case (as many fine reruns as
   possible) and says so when the coarse round saves almost nothing (fewer than about 8 proposals).
 
-COARSE_FINE_TABLE
+Measured on the bracket (Node, one thread, design space = bounding box, 30 % material, 4 shapes: uniform and
+noise seeds 1–3):
+
+| | Voxels | Time | Best stiffness c⁰/c |
+|---|---|---|---|
+| all 4 fine (150 iterations each) | 13 182 | 173 s | 0.345 |
+| all 4 coarse | 4 374 | 80 s | 0.305 |
+| the 2 best coarse ones again fine (65 and 70 iterations) | 13 182 | 40 s | 0.348 |
+| coarse + fine | | 120 s (−31 %) | 0.348 |
+
+- The fine reruns match or beat the direct fine runs (0.348 vs. 0.345) and stay in their shape group (IoU 0.82 with
+  the direct fine run of the same seed).
+- A coarse run with 1/3 of the voxels costs about 46 % of a fine one, not 33 %: iteration count, voxelisation and the
+  check do not shrink with the voxels. The estimate in the app assumes linear scaling and is optimistic for the
+  coarse round.
 
 ## 5. Overhang filter (phase 4)
 
@@ -149,7 +163,34 @@ says so.
 
 ## 6. Speed
 
-SPEED_SECTION
+The user asked to be told if run time is the real bottleneck: **it is.** In the CI browser a single topology
+optimisation of the bracket (35 000 voxels) took 7–12 min and a study of 3 proposals with coarse-then-fine 44 min.
+
+**Where the time goes** (CPU profile, bracket, 11 280 voxels, mode A): 76 % in the element kernel of K·x, i.e. in
+the multigrid CG. The CG needed 36–64 iterations per design iteration (up to 81). The dense factorisation of the
+coarsest level, refreshed every iteration, is below 1 %.
+
+**Changes (mode A):**
+
+| Change | Effect on the bracket |
+|---|---|
+| Galerkin coarse levels instead of averaged weights | CG iterations 7 507 → 4 314 over 150 iterations (−43 %), same design |
+| Unrolled kernel for the stored coarse matrices | 1.81 → 0.39 µs per element (the plain loop made the Galerkin levels cost as much as the fine level) |
+| Tolerance 1e-4 instead of 1e-6 at β = 16 (final solve still 1e-6) | mean CG per iteration at β = 16: 43 → 29 |
+| Stop on a compliance plateau (0.1 % over 10 iterations at β = 16) | 150 → 118 design iterations |
+| **Together** (Node, same machine, back to back) | **144 s → 75 s (1.9×)**, stiffness 0.5092 → 0.5063 (−0.6 %) |
+
+BROWSER_ROW
+
+**Not changed, and why.**
+
+- Mode B keeps the averaged coarse levels and no plateau stop: it swings around the stress limit at β = 8; with
+  the Galerkin levels the L-bracket test ended at SF 1.27 instead of ≥ 1.9, and the plateau stop ended it on a mass
+  plateau whose binary shape had SF 1.82. Instead mode B now returns the lightest iterate that held the limit.
+- The Galerkin levels run on one thread. Levels below 6 000 elements already did (`MIN_ELEMENTS` in the pool),
+  and level 1 of a typical run (25–35 000 voxels) has about 4 000 elements.
+- Larger steps that are still open: Galerkin levels in parallel for large runs, Galerkin also in the normal check
+  (memory: 576 numbers per coarse element), WASM SIMD for the kernels, GPU (on hold by request).
 
 ## 7. Plan
 

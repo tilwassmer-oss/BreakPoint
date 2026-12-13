@@ -283,7 +283,10 @@ SF_target,new = SF_target² / SF_checked
 - Cards sortable by mass, SF or stiffness.
 - A click opens the variant like a single optimisation (export, check).
 
-**Project file (version 3).**
+**Project file (version 4; older files are migrated: `designSetup` → `topoSetup`, `study` → `gen.variants`).**
+
+- `topoSetup` (the design set-up incl. overhang), `gen: { params, variants }` (lists, diversity, coarse-then-fine,
+  and per proposal its seed, weights, mirror planes, design space, "weiter von", coarse/fine, overhang and hints).
 
 - ρ̄ is stored quantised to `Uint8` together with the grid, cells and tags; the whole file is gzipped.
 - The surface is rebuilt when the variant is opened (iso surface, smoothing, Boolean).
@@ -301,13 +304,21 @@ SF_target,new = SF_target² / SF_checked
 | — | Mode B step control (reject and halve the move limit; β only when feasible) | Without it, single MMA steps at β ≥ 4 broke the stress constraint by factors of 2–5. |
 | ρ̄ stored as Uint8 + gzip per variant | Uint8 in the project, gzip over the whole file | The project file is already gzipped as a whole; a second compression per variant brings nothing. |
 | Study queue in the worker | Queue on the main thread, one worker run per variant | The check of each variant is a normal analysis in its own worker; the queue only orders them and survives a cancel. |
+| Coarse levels with averaged weights | Galerkin coarse levels in mode A | 1.7× fewer CG iterations on the bracket (§6). |
+| Tolerance 1e-6 at β = 16 | 1e-4 at β = 16, 1e-6 only for the final solve | The sensitivities need no more; −32 % CG at β = 16. |
+| Stop only when `max|Δx| < 0.01` 5× | Also on a compliance plateau (mode A) | Grey elements kept flipping, so almost every run hit the iteration cap. |
+| Mode B result = last iterate | Lightest iterate that held the stress limit | The last iterate's SF depended on solver details (1.17–2.0 on the L-bracket). |
+| No manufacturing filter | Optional overhang filter (Langelaar 2016) | Phase 4 of the generative design plan. |
 
 ## 11. Run times
 
 Measured on the bracket example (`Beispiel laden`, wall fixed, 50 N on the arm). Times are wall-clock, including
 voxelisation, iso surface, Boolean and the automatic check.
 
-**Node, one thread, per iteration, about 24 000 voxels:**
+**After the solver changes (Node, one thread, bracket, 11 280 voxels, 30 %, mode A):** 144 s → 75 s
+(150 → 118 iterations, 0.96 → 0.64 s per iteration). Details in `docs/generative-design.md` §6.
+
+**Before the solver changes — Node, one thread, per iteration, about 24 000 voxels:**
 
 | Mode | Time per iteration |
 |---|---|
@@ -335,7 +346,9 @@ iterations. A study takes the sum of its variants.
 | `tests/toposetup.test.ts` | Design space, keep/avoid zones, symmetry, migration of older set-ups. |
 | `tests/topostress.test.ts` | Raghava/p-norm sensitivities (finite differences); L-bracket in mode B, where the re-entrant corner is rounded and the SF is close to target. |
 | `tests/topogeometry.test.ts` | Iso surface closed and oriented; volume; Taubin pinning; exact keep holes and avoid cuts; 3MF ZIP/CRC. |
-| `tests/genvariants.test.ts`, `tests/project.test.ts` | Variant list and cap, Pareto front, quantisation, project round trip with study, older files without study. |
+| `tests/genvariants.test.ts`, `tests/project.test.ts` | Variant list and cap, Pareto front, quantisation, project v4 round trip, migration of v3 files. |
+| `tests/genstart.test.ts` | Start fields, overlap gradient (finite differences through the chain), similarity penalty and "Von hier weiter" on a beam, IoU groups, sampling. |
+| `tests/topooverhang.test.ts` | Overhang filter: forward, finite differences for 3 directions and through the chain, cantilever (overhang share 15.6 % → 0 %). |
 
 End-to-end scripts (`e2e/*.mjs`, run against `vite preview`):
 
@@ -344,6 +357,7 @@ End-to-end scripts (`e2e/*.mjs`, run against `vite preview`):
 - `toposetup.mjs` (set-up, project)
 - `gen.mjs` (generative design: variant study, gallery, project round trip; a study file opens in "Generatives Design")
 - `apps.mjs` (three programs: start screen, steps, colours, bridges, `?app=gd` alias)
+- `genexplore.mjs` (diversity, coarse-then-fine, groups, filters, compare, "Von hier weiter", overhang, project v4)
 
 ## Sources
 
