@@ -186,12 +186,25 @@ self-adjoint.
 
 The multigrid-preconditioned CG of the analysis (`core/fem.ts`):
 
-- The hierarchy is built once. The coarse operators are re-weighted every iteration (`reweightHierarchy`).
+- The hierarchy is built once. The coarse operators are renewed every iteration (`reweightHierarchy`).
+- **Galerkin coarse levels (mode A, `fem.useGalerkin`).** Each coarse element gets its own 24×24 matrix
+  `K_E = Σ_children Pᵀ K_child P`, exact for the trilinear prolongation of the V-cycle. On level 1 this is
+  `Σ_pos w_child · A_pos` with 8 precomputed matrices `A_pos = Pᵀ K1 P`; deeper levels apply P to the stored
+  matrices. The product uses an unrolled kernel over the stored matrices (0.39 µs per element against 0.26 µs for
+  the constant fine kernel). The averaged weights of the analysis (`w_coarse = mean of the 8 children`) describe a
+  thin member at a density contrast of 10⁹ badly; on the bracket they needed 1.7× more CG iterations (7 507 vs. 4 314 over 150 iterations).
+- Mode B keeps the averaged coarse levels: it swings around the stress limit at β = 8, and its end point depends
+  on small solver differences (see §10).
 - Warm start: each displacement and adjoint solve starts from the previous iteration's solution.
-- Adaptive tolerance: 1e-3 for β ≤ 2, 1e-4 for β ≤ 8, 1e-6 at β = 16 and for the final design.
+- Adaptive tolerance: 1e-3 for β ≤ 2, 1e-4 above, 1e-6 for the full part and the final design.
 
 **Stop.** The run stops when β has reached its maximum, `max|Δx| < 0.01` and the constraint is met, each for
-5 iterations in a row. At most 300 iterations ("Genau") or 150 ("Schnell").
+5 iterations in a row. Mode A also stops when, at the maximum β and with the volume met, the compliance has changed
+by less than 0.1 % for 10 iterations (single grey elements can keep flipping although the shape is done). At most
+300 iterations ("Genau") or 150 ("Schnell").
+
+**Mode B result.** The result is the lightest iterate at the maximum β (from the 3rd iteration after the last
+β step) that held the stress limit, unless the run converged on a design that holds it and is not heavier.
 
 **Resolution cap.**
 
