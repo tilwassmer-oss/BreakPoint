@@ -1667,7 +1667,7 @@ export function App() {
       const ck = await checkRun(res, bc, mat);
       const broken = ck === 'broken';
       const sf = broken ? null : ck;
-      const run: DesignRun = { res, ...keys, volume: ds.volume, mode: ds.mode, sfTarget: ds.sfTarget, check: checkState(ck) };
+      const run: DesignRun = { res, ...keys, volume: p.massG !== undefined && ds.mode === 'stiff' ? res.target : ds.volume, mode: ds.mode, sfTarget: ds.sfTarget, check: checkState(ck) };
       put(i, {
         state: 'done', run, thumb: renderThumbnail(res.surface), massG: (res.domainMassG ?? res.massG) * res.volumeSolid,
         stiff: res.compliance > 0 ? res.compliance0 / res.compliance : 0, sf: sf ?? null, ...(broken ? { broken: true } : {}), iterations: res.iterations, seconds: res.seconds,
