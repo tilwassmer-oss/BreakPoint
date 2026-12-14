@@ -135,7 +135,7 @@ export type WarningCode = 'floatingRemoved' | 'thinWalls' | 'notConverged' | 'lo
 export const UNMAPPED_WARN = 0.005;
 
 export class AnalysisError extends Error {
-  constructor(public code: 'noFixed' | 'noLoad' | 'empty' | 'fixedNotOnPart' | 'underconstrained' | 'pinNoHole' | 'noDesign') {
+  constructor(public code: 'noFixed' | 'noLoad' | 'empty' | 'fixedNotOnPart' | 'underconstrained' | 'pinNoHole' | 'noDesign' | 'loadDisconnected') {
     super(code);
   }
 }
@@ -680,10 +680,8 @@ function analysisImpl(inp: AnalysisInput, progress: ProgressFn, opts: RunOptions
   const loadNodes = new Set<number>();
   for (const ld of activeLoads) {
     const nodalF = distributeLoad(grid, mesh, ld, (gn) => L0.gridToNode[gn] >= 0, gravityDir);
-    if (!nodalF) {
-      warnings.push('loadOnRemoved');
-      continue;
-    }
+    // a load on a piece that no support holds: any safety factor of the rest would be meaningless
+    if (!nodalF) throw new AnalysisError('loadDisconnected');
     const c = ld.case ?? 0;
     const f = fCases[c];
     for (const gn of nodalF.keys()) loadNodes.add(gn);

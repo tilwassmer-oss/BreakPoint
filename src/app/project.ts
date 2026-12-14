@@ -86,6 +86,8 @@ export interface ProjectVariant {
   massG?: number;
   stiff?: number;
   sf?: number | null;
+  /** the shape is not one piece that joins supports and loads (no safety factor) */
+  broken?: boolean;
   iterations?: number;
   seconds?: number;
   hints?: string[];
@@ -143,6 +145,7 @@ export function migrateStudy(raw: unknown): ProjectVariant[] | undefined {
       massG: num(v.massG) ? v.massG : undefined,
       stiff: num(v.stiff) ? v.stiff : undefined,
       sf: num(v.sf) ? v.sf : null,
+      ...(v.broken === true ? { broken: true } : {}),
       iterations: num(v.iterations) ? v.iterations : undefined,
       seconds: num(v.seconds) ? v.seconds : undefined,
       ...(Array.isArray(v.hints) ? { hints: v.hints.map(String) } : {}),

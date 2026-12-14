@@ -168,6 +168,12 @@ das ältere `?app=gd` öffnet die Topologieoptimierung). Alle sind gleich aufgeb
   nur Pareto-Front), Vergleich von bis zu 3 Vorschlägen nebeneinander, „Von hier weiter“ (neuer Vorschlag
   mit anderem Wert, startet von dieser Form), „Fein nachrechnen“ und **erst grob, dann fein** (alle grob,
   die Besten je Gruppe fein) mit Zeitschätzung vorab. Stand, Messwerte und Plan: `docs/generative-design.md`.
+- **Formen in einem Stück** (beide Design-Programme): „Möglichst leicht“ rechnet mit der robusten
+  Formulierung (Wang, Lazarov & Sigmund 2011) – Steifigkeit und Spannungen einer etwas dünneren Version jeder
+  Form –, damit keine Haarverbindungen entstehen, die nur im Rechenmodell halten. Lose Stücke werden entfernt;
+  hängt eine Form nicht zusammen, zeigt der Check „nicht verbunden“ statt einer Sicherheit. Eine Last auf einem
+  Teil ohne Lagerung ist auch in *Festigkeit prüfen* ein Fehler statt einer Warnung. Messwerte:
+  `docs/generative-design.md` §2b.
 - **Überhänge begrenzen** (beide Design-Programme, Advanced bzw. Zonen-Schritt): Filter nach Langelaar
   (2016) im Dichte-Pfad, Aufbaurichtung ±X/±Y/±Z; vermeidet Überhänge über 45° auf dem Voxelraster
   (keine Slicer-Prüfung, Brücken und Wandstärken nicht).

@@ -20,6 +20,8 @@ export interface GenCard {
   stiff?: number;
   /** safety factor of the automatic check (null: check not possible) */
   sf?: number | null;
+  /** the shape is not one piece that joins supports and loads (no safety factor) */
+  broken?: boolean;
   /** hints of the run (e.g. a mirror plane that did not fit) */
   hints?: string[];
   iterations?: number;
@@ -172,7 +174,8 @@ export function GenGallery(p: {
                   {c.state === 'done' ? (
                     <span class="study-card-figs">
                       <span><b>{fmt(c.massG ?? 0, (c.massG ?? 0) < 10 ? 1 : 0)} g</b><small>{t('gen.mass')}</small></span>
-                      <span><b class={c.sf != null && c.params.mode === 'light' && c.sf < c.params.value * 0.98 ? 'bad' : ''}>{c.sf != null ? fmt(c.sf, 2) : '–'}</b><small>{t('gen.sf')}</small></span>
+                      <span>{c.broken ? <b class="bad" data-card-broken title={t('gen.brokenHelp')}>{t('gen.broken')}</b>
+                        : <b class={c.sf != null && c.params.mode === 'light' && c.sf < c.params.value * 0.98 ? 'bad' : ''}>{c.sf != null ? fmt(c.sf, 2) : '–'}</b>}<small>{t('gen.sf')}</small></span>
                       <span><b>{fmt((c.stiff ?? 0) * 100, 0)} %</b><small>{t('gen.stiff')}</small></span>
                     </span>
                   ) : <span class="muted small">{t(`gen.state.${c.state}`)}</span>}
@@ -235,7 +238,7 @@ function Compare(p: { cards: GenCard[]; idx: number[]; iou: number[][] | null; t
         </thead>
         <tbody>
           {row(t('gen.mass'), (c) => c.massG ?? Infinity, (c) => `${fmt(c.massG ?? 0, (c.massG ?? 0) < 10 ? 1 : 0)} g`, false)}
-          {row(t('gen.sf'), (c) => c.sf ?? -1, (c) => (c.sf != null ? fmt(c.sf, 2) : '–'), true)}
+          {row(t('gen.sf'), (c) => c.sf ?? -1, (c) => (c.broken ? t('gen.broken') : c.sf != null ? fmt(c.sf, 2) : '–'), true)}
           {row(t('gen.stiff'), (c) => c.stiff ?? 0, (c) => `${fmt((c.stiff ?? 0) * 100, 0)} %`, true)}
           {row(t('gen.stiffPerMass'), (c) => (c.stiff ?? 0) / Math.max(1e-9, c.massG ?? Infinity), (c) => fmt(((c.stiff ?? 0) * 100) / Math.max(1e-9, c.massG ?? Infinity), 1), true)}
           <tr><th>{t('gen.varied')}</th>{cs.map(({ i }) => <td key={i} class="muted">{p.tags(i).join(', ') || '–'}</td>)}</tr>

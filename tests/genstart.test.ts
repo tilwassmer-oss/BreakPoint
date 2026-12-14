@@ -146,7 +146,10 @@ describe('similarity penalty', () => {
     const d = runTopology(inp, { volume: 0.4, maxIter: 30, start: { kind: 'field', field: a, betaStart: 8 } }, () => {});
     // it stays in the same shape group of the gallery
     expect(iouMatrix([a, d])[0][1]).toBeGreaterThan(IOU_SAME);
-    expect(d.compliance / a.compliance).toBeLessThan(1.1);
+    // after 30 iterations a few solid bits still hang on grey density only; they are removed as loose pieces
+    // (3 % of the solid), which costs the model the stiffness the grey links gave them: 1.17× (before: < 1.1)
+    expect(d.islands!).toBeLessThan(0.05);
+    expect(d.compliance / a.compliance).toBeLessThan(1.2);
   }, 120000);
 });
 

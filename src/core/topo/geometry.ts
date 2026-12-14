@@ -211,6 +211,7 @@ export type ExactStatus = 'exact' | 'noOriginal' | 'failed';
  * With `opt.wholeOriginal` (design from nothing: the original is the connectors, kept as a whole) the original is
  * added completely: (Iso − Voids − Keep) ∪ Original, so bores and faces of the connectors are exact; `opt.voids`
  * (the keep-free voxels) removes the iso surface's bulge into them (it passes half a voxel beyond the solid cells).
+ * Pieces smaller than h³ are dropped (slivers of the Booleans).
  * Falls back to the iso surface (status ≠ 'exact') when the original is not a closed solid or a Boolean fails.
  */
 export function exactDesign(M: ManifoldToplevel, iso: Surface, original: { positions: ArrayLike<number>; indices: ArrayLike<number> } | null,
@@ -252,6 +253,14 @@ export function exactDesign(M: ManifoldToplevel, iso: Surface, original: { posit
     for (const b of avoid.bodies) { const m = toManifold(M, b); if (m) cut.push(m); }
     gc.push(...cut);
     if (cut.length) { res = res.subtract(M.Manifold.union(cut)); gc.push(res); }
+    // slivers smaller than a voxel (where the iso surface and the cuts or the original nearly coincide) are no
+    // material of the design; left in, they would be loose pieces of the mesh
+    const pieces = res.decompose();
+    gc.push(...pieces);
+    if (pieces.length > 1) {
+      const big = pieces.filter((p) => p.volume() >= h * h * h);
+      if (big.length && big.length < pieces.length) { res = big.length === 1 ? big[0] : M.Manifold.union(big); gc.push(res); }
+    }
     const mesh = res.getMesh();
     if (!mesh.triVerts.length) return { surface: iso, status: 'failed' };
     const np = mesh.numProp, nv = mesh.vertProperties.length / np;

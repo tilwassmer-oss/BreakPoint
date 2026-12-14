@@ -652,7 +652,7 @@
   "topo.limit1": "„Möglichst steif“ optimiert die Steifigkeit, nicht die Festigkeit: Die automatisch nachgerechnete Sicherheit zeigt, ob die Form hält.",
   "topo.limit2": "Die Optimierung rechnet richtungsunabhängig (isotrop): Druckrichtung und Schichthaftung wirken erst beim automatischen Nachrechnen. Überhänge werden noch nicht berücksichtigt – eventuell Stützmaterial nötig. Feinste Stege sind etwa 3 Würfel dick.",
   "topo.limit2Overhang": "Die Optimierung rechnet richtungsunabhängig (isotrop): Druckrichtung und Schichthaftung wirken erst beim automatischen Nachrechnen. Überhänge über 45° wurden auf dem groben Würfelraster vermieden – Brücken, Wandstärken und die Lage auf dem Druckbett sind nicht geprüft; im Slicer kontrollieren. Feinste Stege sind etwa 3 Würfel dick.",
-  "topo.limit3": "Eigengewicht ist nicht Teil der Optimierung. Die Oberfläche ist geglättet und schließt so viel Material ein wie die festen Würfel; in den Erhalten-Zonen ist sie das Original, Freihalten-Zonen sind exakt ausgeschnitten.",
+  "topo.limit3": "Eigengewicht ist nicht Teil der Optimierung. Die Oberfläche ist geglättet und schließt so viel Material ein wie die festen Würfel; in den Erhalten-Zonen ist sie das Original, Freihalten-Zonen sind exakt ausgeschnitten. Lose Stücke ohne Verbindung zu Lagerung, Last oder Erhalten-Zone werden entfernt; hängt die Form nicht in einem Stück zusammen, steht statt einer Sicherheit „nicht verbunden“.",
   "topo.goal": "Ziel der Optimierung",
   "topo.goal.stiff": "Möglichst steif",
   "topo.goal.light": "Möglichst leicht",
@@ -1102,5 +1102,10 @@
   "topo.setup.clearanceDepth": "Tiefe",
   "topo.setup.keepConnectors": "Die Anschlüsse bleiben vollständig erhalten.",
   "topo.summarySpace": "Mit {p} % des Bauraums erreicht die Form etwa {s} % der Steifigkeit des voll gefüllten Bauraums.",
-  "topo.massSpace": "Masse (Bauraum voll → Form)"
+  "topo.massSpace": "Masse (Bauraum voll → Form)",
+  "error.loadDisconnected": "Eine Last sitzt auf einem Teil, das mit keiner Lagerung verbunden ist. Das Modell hält die Last so nicht – es gibt keinen sinnvollen Sicherheitsfaktor. Verbinde das Teil mit einer Lagerung oder lagere es selbst.",
+  "topo.checkBroken": "nicht verbunden – kein Sicherheitsfaktor",
+  "gen.broken": "nicht verbunden",
+  "gen.brokenHelp": "Die Form ist nicht ein zusammenhängendes Stück, das Lagerungen und Lasten verbindet. Ein Sicherheitsfaktor wäre bedeutungslos. Mehr Material, ein anderes Ziel oder mehr Rechenschritte helfen meist.",
+  "topo.over": "Die Form ist sicherer als verlangt (Sicherheit {sf} statt {t}). Das ist Absicht: Die Optimierung rechnet mit einer etwas dünneren Version jeder Form, damit keine Haarverbindungen entstehen, die nur im Rechenmodell halten."
 }

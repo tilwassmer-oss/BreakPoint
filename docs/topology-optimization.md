@@ -258,6 +258,19 @@ Ziel neu rechnen", which uses:
 SF_target,new = SF_target² / SF_checked
 ```
 
+**Shapes in one piece** (details and measurements: `docs/generative-design.md` §2b).
+
+- Mode B uses the robust formulation (Wang, Lazarov & Sigmund 2011), eroded variant: stiffness and stresses are
+  computed with the threshold η = 0.5 + Δη (Δη = 0.05, ramped in with β), the mass with η = 0.5. A link that only
+  exists as grey density carries nothing in the model.
+- Mode B keeps design elements without a stress limit (the singular band at clamp rims and small loads) solid;
+  left free they turned grey and the shape was not attached to its supports.
+- After the run, solid pieces (ρ̄ ≥ 0.5 ∪ keep, 26-neighbourhood) without a support, load or keep element are
+  removed; `connected` tells whether one anchored piece remains.
+- The analysis refuses a load on a piece no support holds (`loadDisconnected`). The automatic check shows
+  "nicht verbunden" instead of a safety factor when the design is not one piece.
+- Mode B notes a check above 1.5 × target: the eroded version met the target, so the shape is safer than asked.
+
 **Limits in the UI:**
 
 - No manufacturing constraints.

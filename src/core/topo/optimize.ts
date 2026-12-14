@@ -76,6 +76,14 @@ export interface TopoOptions {
   symmetryFit?: boolean;
   /** overhang filter (Langelaar): build direction, no member leans more than 45° from it (default: the set-up's) */
   overhang?: { axis: 0 | 1 | 2; up: 1 | -1 } | null;
+  /**
+   * robust formulation (Wang, Lazarov & Sigmund 2011), eroded-design variant: stiffness and stresses are computed on
+   * the design projected with the threshold 0.5 + robust (thinner members), the material share on the blueprint
+   * (threshold 0.5) that becomes the shape. A link that only exists as grey density then carries nothing in the
+   * model, so the optimiser has to build real members. 0 = off (default: ROBUST_ETA in mode B, off in mode A; only
+   * with projection; the shift is ramped in with β)
+   */
+  robust?: number;
 }
 
 export interface TopoProgress {
@@ -120,13 +128,17 @@ export interface TopoResult {
   iterations: number;
   converged: boolean;
   /** method actually used */
-  method: { optimizer: 'mma' | 'oc'; filter: 'gauss' | 'cone'; rMin: number; projection: boolean; betaEnd: number; eta: number; overhang?: { axis: 0 | 1 | 2; up: 1 | -1 } };
+  method: { optimizer: 'mma' | 'oc'; filter: 'gauss' | 'cone'; rMin: number; projection: boolean; betaEnd: number; eta: number; overhang?: { axis: 0 | 1 | 2; up: 1 | -1 }; robust?: number };
   /** how the final mesh was made (worker): 'exact' Boolean with the original, else the iso surface alone */
   geometry?: 'exact' | 'noOriginal' | 'failed';
   /** start field used (echo of the options; a 'field' start is stored without its densities) */
   start?: { kind: 'uniform' } | { kind: 'noise'; seed: number; amplitude: number; length: number } | { kind: 'field'; betaStart?: number };
   /** similarity penalty: largest overlap with a reference design at the end (0 … 1) */
   similarity?: number;
+  /** solid design (ρ̄ ≥ 0.5 and keep) is one piece that joins all supports, loads and keep zones; `islands`:
+   * share of the solid volume in loose pieces that were removed from the result */
+  connected?: boolean;
+  islands?: number;
   /** design surface: iso surface ρ̄ = 0.5 (2× sampled, smoothed); after exactDesign the final mesh, mm */
   surface: { positions: Float32Array; indices: Uint32Array };
 }
@@ -156,6 +168,73 @@ export const EMIN = 1e-6;
 const BETA_MAX = 16;
 /** mode B stops sharpening at β = 8: beyond that the stress constraint gets too nonlinear for MMA to hold it */
 const BETA_MAX_LIGHT = 8;
+/** robust formulation: threshold shift of the eroded design */
+export const ROBUST_ETA = 0.05;
+
+/**
+ * Pieces of the solid design (ρ̄ ≥ 0.5 or keep, not keep-free), joined across faces, edges and corners like the
+ * smoothed iso surface that becomes the shape (a piece that only touches at an edge is a hinge, not a loose piece). `anchored`: number of pieces that
+ * contain an anchor element (support, load or keep); `island`: elements of the other pieces (removable), with their
+ * volume (element count) and that of the anchored pieces.
+ */
+export function solidPieces(grid: { nx: number; ny: number; nz: number }, elCell: Int32Array, rho: ArrayLike<number>, tags: Uint8Array,
+  anchor: Uint8Array): { anchored: number; island: Uint8Array; islandVolume: number; solidVolume: number } {
+  const { nx, ny, nz } = grid;
+  const n = elCell.length;
+  const cellEl = new Int32Array(nx * ny * nz).fill(-1);
+  for (let e = 0; e < n; e++) if (tags[e] !== TAG_VOID && (tags[e] === TAG_KEEP || rho[e] >= 0.5)) cellEl[elCell[e]] = e;
+  const comp = new Int32Array(n).fill(-1);
+  const anchoredComp: boolean[] = [];
+  const size: number[] = [];
+  const stack: number[] = [];
+  for (let e0 = 0; e0 < n; e0++) {
+    if (comp[e0] >= 0 || cellEl[elCell[e0]] !== e0) continue;
+    const id = size.length;
+    let cnt = 0, anch = false;
+    comp[e0] = id;
+    stack.push(e0);
+    while (stack.length) {
+      const e = stack.pop()!;
+      cnt++;
+      if (anchor[e]) anch = true;
+      const c = elCell[e], i = c % nx, j = Math.floor(c / nx) % ny, k = Math.floor(c / (nx * ny));
+      for (let dk = -1; dk <= 1; dk++) for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) {
+        const ii = i + di, jj = j + dj, kk = k + dk;
+        if (ii < 0 || jj < 0 || kk < 0 || ii >= nx || jj >= ny || kk >= nz) continue;
+        const f = cellEl[ii + nx * (jj + ny * kk)];
+        if (f >= 0 && comp[f] < 0) { comp[f] = id; stack.push(f); }
+      }
+    }
+    size.push(cnt);
+    anchoredComp.push(anch);
+  }
+  const island = new Uint8Array(n);
+  let islandVolume = 0, solidVolume = 0, anchored = 0;
+  anchoredComp.forEach((a, id) => { if (a) { anchored++; solidVolume += size[id]; } else islandVolume += size[id]; });
+  for (let e = 0; e < n; e++) if (comp[e] >= 0 && !anchoredComp[comp[e]]) island[e] = 1;
+  return { anchored, island, islandVolume, solidVolume };
+}
+
+/**
+ * Robust formulation, eroded variant: `physical(x)` = the design projected at the threshold 0.5 + robust (a copy),
+ * leaving the chain at that state for `chain.backward` of physical sensitivities; `blueprint(x)` = the design at 0.5
+ * (the chain's own array), leaving the chain at the blueprint state. Without robust both are the blueprint.
+ * `robust` may be a function (the shift ramped with β).
+ */
+export function robustPair(chain: Chain, heaviside: Heaviside | null, robust: number | (() => number)) {
+  const shift = typeof robust === 'number' ? () => robust : robust;
+  const physical = (xv: Float64Array): Float64Array => {
+    const d = shift();
+    if (!d || !heaviside) return chain.forward(xv);
+    const eta = heaviside.eta;
+    heaviside.eta = eta + d;
+    const r = Float64Array.from(chain.forward(xv));
+    heaviside.eta = eta;
+    return r;
+  };
+  const blueprint = (xv: Float64Array): Float64Array => chain.forward(xv);
+  return { physical, blueprint };
+}
 
 /** default tags: elements touching a support or load node are kept solid */
 export function defaultTags(L0: Level, keepNodes: Uint8Array): Uint8Array {
@@ -239,9 +318,22 @@ export function optimizeTopology(inp: TopoInput, opt: TopoOptions, progress?: (p
   const light = opt.mode === 'light';
   if (light && !inp.stress) throw new Error('mode B needs the stress specification');
   const gLim = 1 / Math.max(1e-6, opt.sfTarget ?? 2);
+  // mode B: design elements without a stress limit (the singular band at clamp rims and small loads) stay solid.
+  // Left free, the volume objective made them grey (ρ̄ ≈ 0.3–0.45): no stress counts there, yet ρ̄³ still carries the
+  // load, so the shape cut at 0.5 was not attached to its supports (L-bracket test: 93 % of the solid was loose)
+  if (light && inp.stressMask) for (let e = 0; e < tags.length; e++) if (tags[e] === TAG_DESIGN && !inp.stressMask[e]) tags[e] = TAG_KEEP;
 
   const overhang = opt.overhang !== undefined ? opt.overhang : opt.setup?.overhang ?? null;
   const { chain, heaviside } = makeChain(grid, L0.elCell, tags, { filter: filterKind, rMin, projection, overhang });
+  // default: mode B only. In mode A a disconnected design has a huge compliance anyway, and the eroded view cost
+  // 26 % stiffness on the cantilever (0.1) or ended in a flat slab (0.15); see docs/generative-design.md §2b
+  const robust = heaviside ? Math.max(0, Math.min(0.4, opt.robust ?? (light ? ROBUST_ETA : 0))) : 0;
+  // the shift grows with the sharpness: 0 up to β = 2, half at β = 4, full from β = 8. While the projection is soft the
+  // members are still forming; an eroded view from the start hides them and the run ends in a poor local optimum
+  // (cantilever: a flat slab at 6.5× the compliance, docs/generative-design.md §2b)
+  let beta = 1;
+  const robustNow = () => robust * Math.min(1, Math.max(0, (Math.log2(beta) - 1) / 2));
+  const { physical, blueprint } = robustPair(chain, heaviside, robustNow);
   // design variables: the elements with tag 1
   const design: number[] = [];
   let vDomain = 0, vKeep = 0, vDesign = 0;
@@ -264,7 +356,6 @@ export function optimizeTopology(inp: TopoInput, opt: TopoOptions, progress?: (p
   const x = startDesign(grid, L0.elCell, tags, elVol, x0, start);
   if (sym) symmetrize(sym, x);
   // a start from an earlier design keeps its shape: the projection starts sharper
-  let beta = 1;
   if (start.kind === 'field' && start.betaStart && heaviside) { beta = Math.min(light ? BETA_MAX_LIGHT : BETA_MAX, start.betaStart); heaviside.beta = beta; }
   let rho = chain.forward(x);
   // reference designs of the similarity penalty on this grid
@@ -322,14 +413,19 @@ export function optimizeTopology(inp: TopoInput, opt: TopoOptions, progress?: (p
     // the design update needs only a rough solution while the projection is soft; the warm start keeps it cheap
     // (1e-4 suffices for the sensitivities also at β = 16; the final design is solved to 1e-6 below)
     const tol = projection ? (beta <= 2 ? 1e-3 : 1e-4) : 1e-5;
-    const s = compliances(levels, base, forces, rho, penal, us, tol, eMin);
+    // robust: the physics sees the eroded design; the chain stays at that state until the physical sensitivities
+    // are pulled back, then returns to the blueprint for volume and similarity
+    // (`rho` is the chain's own array: `physical` overwrites it until `blueprint` runs again)
+    const vBlue = volumeOf(rho) / vDomain;
+    const rhoP = robustNow() ? physical(x) : rho;
+    const s = compliances(levels, base, forces, rhoP, penal, us, tol, eMin);
     C = s.c.reduce((a, b) => a + b, 0);
     if (!cRef) cRef = s.c.map((c) => Math.max(c, 1e-300));
     let g: number;
     let cg = s.cgIt;
     if (light) {
       // objective: material share; constraint: normalised stress p-norm ≤ 1 / SF_target
-      const st = stressPNorm(levels, us as Float64Array[], rho, stressSet, inp.stress!, base, penal, eMin, lams, tol);
+      const st = stressPNorm(levels, us as Float64Array[], rhoP, stressSet, inp.stress!, base, penal, eMin, lams, tol);
       cg += st.cgIt;
       const cNew = st.pn > 0 ? st.maxG / st.pn : 1;
       cn = cn === 0 ? cNew : 0.5 * cNew + 0.5 * cn;
@@ -338,8 +434,7 @@ export function optimizeTopology(inp: TopoInput, opt: TopoOptions, progress?: (p
       // at the sharpest projection the iterates can keep swinging around the stress limit: remember the lightest
       // design that met it, the result is that one and not just the last iterate
       if ((!projection || beta >= betaMax) && betaSince >= 3 && st.maxG <= gLim * 1.005) {
-        const vNow = volumeOf(rho) / vDomain;
-        if (!bestB || vNow < bestB.v) bestB = { v: vNow, x: Float64Array.from(x) };
+        if (!bestB || vBlue < bestB.v) bestB = { v: vBlue, x: Float64Array.from(x) };
       }
       g = gB;
       if (xAcc && mma && gB > Math.max(0.05, gAcc + 0.25) && rejects < 6) {
@@ -358,19 +453,27 @@ export function optimizeTopology(inp: TopoInput, opt: TopoOptions, progress?: (p
       gAcc = gB;
       mma && (mma.move = Math.min(move0, mma.move * 1.2));
       for (let e = 0; e < n; e++) dS[e] = (cn / gLim) * st.dpn[e];
-      // objective: V/V_domain (+ similarity penalty)
+      chain.backward(dS, gs);
+      if (rhoP !== rho) rho = blueprint(x);
+      // objective: V/V_domain (+ similarity penalty), on the blueprint
       dF.set(dV);
       addSim(dF, 1);
       chain.backward(dF, gx);
-      chain.backward(dS, gs);
       if (sym) { symmetrize(sym, gx); symmetrize(sym, gs); }
       for (let j = 0; j < nd; j++) { const e = design[j]; xd[j] = x[e]; df0d[j] = gx[e]; dgd[j] = gs[e]; }
     } else {
       dF.fill(0);
       forces.forEach((_, k) => { const f = weights[k] / cRef![k]; const d = s.dc[k]; for (let e = 0; e < n; e++) dF[e] += f * d[e]; });
+      const eroded = rhoP !== rho;
+      if (eroded) {
+        chain.backward(dF, gx);
+        rho = blueprint(x);
+        dF.fill(0);
+      }
       // the penalty is scaled like the objective (Σ w_k c_k / c_k⁰ ≈ Σ w_k at the start)
       addSim(dF, weights.reduce((a, b) => a + b, 0));
-      chain.backward(dF, gx);
+      if (eroded) { chain.backward(dF, gs); for (let e = 0; e < n; e++) gx[e] += gs[e]; }
+      else chain.backward(dF, gx);
       chain.backward(dV, gv);
       if (sym) { symmetrize(sym, gx); symmetrize(sym, gv); }
       g = volumeOf(rho) / vTarget - 1;
@@ -447,6 +550,21 @@ export function optimizeTopology(inp: TopoInput, opt: TopoOptions, progress?: (p
   }
   // mirror images bit-identical (the filter over a voxelised domain is symmetric only up to round-off)
   if (sym) { rho = Float64Array.from(rho); symmetrize(sym, rho); }
+  // loose pieces of the solid design carry nothing: removed; and whether supports, loads and keep zones are one piece
+  // anchors: keep elements and elements at a support, a loaded node or a keep node
+  const anchorNode = Uint8Array.from(keepNodes);
+  for (let i = 0; i < L0.nNodes * 3; i++) if (L0.fixed[i]) anchorNode[(i / 3) | 0] = 1;
+  for (const f of forces) for (let i = 0; i < f.length; i++) if (f[i] !== 0) anchorNode[(i / 3) | 0] = 1;
+  const anchor = new Uint8Array(n);
+  for (let e = 0; e < n; e++) {
+    if (tags[e] === TAG_KEEP) { anchor[e] = 1; continue; }
+    for (let a = 0; a < 8; a++) if (anchorNode[L0.elNodes[e * 8 + a]]) { anchor[e] = 1; break; }
+  }
+  const pieces = solidPieces(grid, L0.elCell, rho, tags, anchor);
+  if (pieces.islandVolume > 0 && pieces.anchored > 0) {
+    rho = Float64Array.from(rho);
+    for (let e = 0; e < n; e++) if (pieces.island[e]) rho[e] = 0;
+  }
   // final design solved accurately
   const fin = compliances(levels, base, forces, rho, penal, us, 1e-6, eMin);
   C = fin.c.reduce((a, b) => a + b, 0);
@@ -468,7 +586,8 @@ export function optimizeTopology(inp: TopoInput, opt: TopoOptions, progress?: (p
     grid, elCell: Int32Array.from(L0.elCell), rho: rhoOut, passive, tags, target,
     volume: volumeOf(rho) / vDomain, volumeSolid: vSolid / vDomain,
     compliance0: C0, compliance: C, history, iterations: Math.min(it, maxIter), converged,
-    method: { optimizer, filter: filterKind, rMin, projection, betaEnd: beta, eta: heaviside?.eta ?? 0.5, ...(overhang ? { overhang } : {}) },
+    method: { optimizer, filter: filterKind, rMin, projection, betaEnd: beta, eta: heaviside?.eta ?? 0.5, ...(overhang ? { overhang } : {}), ...(robust ? { robust } : {}) },
+    connected: pieces.anchored <= 1, islands: pieces.islandVolume / Math.max(1e-12, pieces.islandVolume + pieces.solidVolume),
     mode: light ? 'light' : 'stiff', ...(light ? { sfTarget: 1 / gLim, sfModel } : {}),
     start: start.kind === 'field' ? { kind: 'field', ...(start.betaStart ? { betaStart: start.betaStart } : {}) } : start,
     ...(simRefs.length ? { similarity: Math.max(...overlap(rho, simRefs, elVol).s) } : {}),

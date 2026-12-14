@@ -12,7 +12,7 @@ export function TopoResultPanel(props: {
   /** mode B: safety factor asked for */
   sfTarget: number;
   /** automatic strength check of the shape (null while not started) */
-  check?: { state: 'running' | 'done' | 'error'; sf?: number };
+  check?: { state: 'running' | 'done' | 'error' | 'broken'; sf?: number };
   /** mode B: run again with a stricter target (null: not possible now) */
   onRetarget: (() => void) | null;
   showPart: boolean;
@@ -39,6 +39,8 @@ export function TopoResultPanel(props: {
   // the check is the real safety factor; it falls short when the optimisation grid misses thin members or edges
   const short = light && sfReal !== null && sfReal < props.sfTarget * 0.98;
   const sfNew = sfReal ? (props.sfTarget * props.sfTarget) / sfReal : 0;
+  // mode B with the robust formulation: the shape is usually safer than asked (its thinner, eroded version meets the target)
+  const over = light && sfReal !== null && sfReal > props.sfTarget * 1.5 && !!d.method.robust;
   return (
     <div class="result-panel design-panel">
       <div class="result-head">
@@ -56,6 +58,7 @@ export function TopoResultPanel(props: {
               <td>{t('topo.check')} <Info text={t('topo.checkHelp')} /></td>
               <td>{!ck || ck.state === 'running' ? <span class="muted">{t('topo.checkRunning')}</span>
                 : ck.state === 'error' ? <span class="muted">{t('topo.checkFailed')}</span>
+                : ck.state === 'broken' ? <b class="bad" data-check-broken>{t('topo.checkBroken')}</b>
                 : <b class={short ? 'bad' : ''} data-check-sf={fmt(sfReal ?? 0, 2)}>{fmt(sfReal ?? 0, 2)}</b>}
                 {light && <span class="muted small"> ({t('topo.sfGoal', { sf: fmt(props.sfTarget, 1) })})</span>}</td>
             </tr>
@@ -80,6 +83,7 @@ export function TopoResultPanel(props: {
             </button>
           </div>
         )}
+        {over && <p class="muted small" data-design-over>{t('topo.over', { sf: fmt(sfReal!, 1), t: fmt(props.sfTarget, 1) })}</p>}
         {(d.hints ?? []).map((h) => <p key={h} class="warn small">{t(`topo.setup.hint.${h}`)}</p>)}
         {light ? <SfHistory history={d.history} target={props.sfTarget} /> : <History history={d.history} c0={d.compliance0} />}
         <label class="check">

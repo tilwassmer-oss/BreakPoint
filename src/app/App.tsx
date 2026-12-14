@@ -201,6 +201,11 @@ const THREADS = (() => {
 /** identity of a triangle selection (arrays are replaced, never mutated, when a region changes) */
 const regionIds = new WeakMap<number[], number>();
 let nextRegion = 1;
+/** check state of a design from checkRun's answer (undefined = stopped: shown as not possible) */
+function checkState(ck: number | null | undefined | 'broken'): { state: 'done' | 'error' | 'broken'; sf?: number } {
+  return ck === 'broken' ? { state: 'broken' } : ck == null ? { state: 'error' } : { state: 'done', sf: ck };
+}
+
 function regionId(tris: number[]): number {
   let id = regionIds.get(tris);
   if (id === undefined) regionIds.set(tris, (id = nextRegion++));
@@ -324,7 +329,7 @@ interface DesignRun {
   volume: number;
   mode: 'stiff' | 'light';
   sfTarget: number;
-  check?: { state: 'running' | 'done' | 'error'; sf?: number };
+  check?: { state: 'running' | 'done' | 'error' | 'broken'; sf?: number };
 }
 /** quick choices of the step-by-step guide (the full table stays one click away) */
 const GUIDE_MATERIALS = ['pla', 'petg', 'abs', 'resin', 's235', 'al6061'];
@@ -1382,7 +1387,7 @@ export function App() {
     input: AnalysisInput,
     onProgress: (p: RunState) => void,
     onDone: (r: PublicResult) => void,
-    onError: (msg: string) => void,
+    onError: (msg: string, code?: string) => void,
   ): Worker {
     const w = new Worker(new URL('../worker/analysis.worker.ts', import.meta.url), { type: 'module' });
     w.onmessage = (e: MessageEvent<WorkerOut>) => {
@@ -1395,7 +1400,7 @@ export function App() {
           // review P7: show whether the solver could use several threads (needs a cross-origin isolated page)
           console.info(`BreakPoint: solver threads ${msg.result.threads ?? 1}, crossOriginIsolated ${globalThis.crossOriginIsolated === true}`);
           onDone(msg.result);
-        } else onError(msg.code === 'generic' ? t('error.generic', { msg: msg.message }) : t(`error.${msg.code}` as Key));
+        } else onError(msg.code === 'generic' ? t('error.generic', { msg: msg.message }) : t(`error.${msg.code}` as Key), msg.code);
       }
     };
     w.onerror = (e) => {
@@ -1590,11 +1595,13 @@ export function App() {
       const rate = measuredRate(res.seconds, res.voxels, res.iterations, res.mode);
       if (Number.isFinite(rate) && rate > 0) persist('printcheck.genRate', genRate() === GEN_RATE0 ? rate : 0.7 * genRate() + 0.3 * rate);
       setStudyNote(t('gen.noteCheck', { i: k + 1, n: todo.length }));
-      const sf = await checkRun(res, bc, mat);
-      const run: DesignRun = { res, ...keys, volume: ds.volume, mode: ds.mode, sfTarget: ds.sfTarget, check: sf == null ? { state: 'error' } : { state: 'done', sf } };
+      const ck = await checkRun(res, bc, mat);
+      const broken = ck === 'broken';
+      const sf = broken ? null : ck;
+      const run: DesignRun = { res, ...keys, volume: ds.volume, mode: ds.mode, sfTarget: ds.sfTarget, check: checkState(ck) };
       put(i, {
         state: 'done', run, thumb: renderThumbnail(res.surface), massG: (res.domainMassG ?? res.massG) * res.volumeSolid,
-        stiff: res.compliance > 0 ? res.compliance0 / res.compliance : 0, sf: sf ?? null, iterations: res.iterations, seconds: res.seconds,
+        stiff: res.compliance > 0 ? res.compliance0 / res.compliance : 0, sf: sf ?? null, ...(broken ? { broken: true } : {}), iterations: res.iterations, seconds: res.seconds,
         ...(res.hints.length ? { hints: res.hints } : {}),
       });
     }
@@ -1650,7 +1657,7 @@ export function App() {
     const res: TopologyResult = { ...rest, rho, passive: Uint8Array.from(tags, (x) => (x === TAG_KEEP ? 1 : 0)), surface, geometry };
     return {
       res, model, supportsKey: JSON.stringify(supports), loadsKey: JSON.stringify(loads), volume: sv.volume, mode: v.params.mode,
-      sfTarget: sv.sfTarget, check: v.sf == null ? { state: 'error' } : { state: 'done', sf: v.sf },
+      sfTarget: sv.sfTarget, check: v.broken ? { state: 'broken' } : v.sf == null ? { state: 'error' } : { state: 'done', sf: v.sf },
     };
   }
 
@@ -1701,10 +1708,12 @@ export function App() {
   /**
    * Automatic strength check of an optimised shape: the same analysis as "compute the shape" (half the voxel size of
    * the optimisation), in the background. Its safety factor is the real one; the optimisation itself only sees
-   * centre stresses on the coarser grid. Resolves null when the check is not possible, undefined when stopped.
+   * centre stresses on the coarser grid. Resolves null when the check is not possible, undefined when stopped, and
+   * 'broken' when the shape is not one piece that joins supports and loads (no safety factor is meaningful then).
    */
-  function checkRun(res: TopologyResult, bc: { mesh: TriMesh; supports: Support[]; loads: LoadRegion[] }, mat?: Material): Promise<number | null | undefined> {
+  function checkRun(res: TopologyResult, bc: { mesh: TriMesh; supports: Support[]; loads: LoadRegion[] }, mat?: Material): Promise<number | null | undefined | 'broken'> {
     return new Promise((resolve) => {
+      if (res.connected === false) { resolve('broken'); return; }
       let tr: ReturnType<typeof transferDesign>;
       try {
         tr = transferDesign(res, bc.mesh, bc.supports, bc.loads);
@@ -1716,12 +1725,15 @@ export function App() {
       const input = buildInput(undefined, { mesh: tr.mesh, supports: tr.sups, loads: tr.lds, h: res.voxelSize / 2, material: mat });
       if (!input) { resolve(null); return; }
       let w: Worker | null = null;
-      const done = (v: number | null | undefined) => {
+      const done = (v: number | null | undefined | 'broken') => {
         if (checkWorker.current === w) checkWorker.current = null;
         checkStop.current = null;
         resolve(v);
       };
-      w = startWorker({ ...input, buckling: false, nonlinear: null, refine: false }, () => {}, (r) => done(r.safetyFactor), () => done(null));
+      // loose pieces in the checked shape (removed by the analysis) or a load on one: the design does not hold together
+      w = startWorker({ ...input, buckling: false, nonlinear: null, refine: false }, () => {},
+        (r) => done(r.warnings.includes('floatingRemoved') ? 'broken' : r.safetyFactor),
+        (_m, code) => done(code === 'loadDisconnected' || code === 'underconstrained' ? 'broken' : null));
       checkWorker.current = w;
       checkStop.current = () => { w?.terminate(); done(undefined); };
     });
@@ -1730,7 +1742,7 @@ export function App() {
   function checkDesign(res: TopologyResult, bc: { mesh: TriMesh; supports: Support[]; loads: LoadRegion[] }) {
     void checkRun(res, bc).then((sf) => {
       if (sf === undefined) return;
-      setDesign((d) => (d && d.res === res ? { ...d, check: sf === null ? { state: 'error' } : { state: 'done', sf } } : d));
+      setDesign((d) => (d && d.res === res ? { ...d, check: checkState(sf) } : d));
     });
   }
 

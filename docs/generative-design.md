@@ -118,6 +118,83 @@ the third, box 84 × 10 × 56 mm, 25 % material, PLA):
 
 The browser run (`e2e/genscratch.mjs`) is in §9.
 
+## 2b. Shapes that hold together (robust formulation, connectivity, honest check)
+
+**Problem (reported).** Proposals that made no sense, often not even in one piece, while the strength check showed
+very high safety factors.
+
+**Causes, measured** (bracket from nothing: three eyes, pins in two, 5 kg in the third, box + 15 mm, PLA, h = 2.5 mm,
+25 000 voxels):
+
+1. *Mode B ("as light as possible") builds hairline links.* The stress constraint sees grey elements (ρ̄ < 0.5) as
+   material with stiffness ρ̄³; the shape is cut at ρ̄ = 0.5, so a link that only exists as grey density is gone. With
+   150 iterations the result fell apart into two pieces (iso surface: 2 pieces, analysis: "underconstrained"); the
+   optimisation itself reported SF 0.38 for its last iterate. With 300 iterations the shape hung together by
+   edge-touching voxels: check SF 1.49 for the target 2.
+2. *Mode B left the singular band at supports grey.* Elements next to clamp rims and small loads carry no stress
+   limit (the peak there is singular). The volume objective drove them to ρ̄ ≈ 0.3–0.45, which still carries load
+   as ρ̄³ but is cut away at 0.5. In the L-bracket test (`tests/topostress.test.ts`) 93 % of the solid shape was not
+   attached to the clamp or the load; the test's own binary check did not notice, because it only looked at
+   stresses inside the (floating) shape.
+3. *The check removed loose pieces and kept going.* `filterComponents` drops voxel components that touch no support;
+   a load on such a piece was skipped with a warning, so the remaining part carried less or no load, hence the very
+   high SF.
+4. *Slivers of the Booleans.* The exact result (`exactDesign`, design from nothing) had 3–11 extra pieces of
+   0–8 mm³ where iso surface, cuts and connectors nearly coincide.
+
+**What the large programs do** (sources at the end): Fusion 360's generative design uses a level-set method, whose
+boundary is sharp by construction, plus preserve and obstacle geometry and a linear-static check of every outcome.
+OptiStruct controls the member size (MINDIM, about 3 elements) and checkerboards, and thresholds the density.
+In research, the standard remedy for grey links and one-node hinges is the robust formulation of Wang, Lazarov &
+Sigmund (2011): the design must work also when it is eroded, which gives a minimum length scale in both phases.
+
+**Changes.**
+
+| Change | Where |
+|---|---|
+| Robust formulation, eroded variant: stiffness and stresses on the design projected at η = 0.5 + Δη, volume (objective of mode B) on the blueprint η = 0.5, which becomes the shape. Δη is ramped in with β (0 up to β = 2, ½ at 4, full from 8). Default Δη = 0.05 in mode B, off in mode A. | `optimize.ts` (`robustPair`, `ROBUST_ETA`) |
+| Mode B: design elements without a stress limit (singular band) are kept solid | `optimize.ts` |
+| Connectivity of the result: pieces of ρ̄ ≥ 0.5 ∪ keep (26-neighbourhood, like the smoothed surface); pieces without a support, load or keep element are removed; `connected` = one anchored piece | `optimize.ts` (`solidPieces`) |
+| A load on a piece that no support holds is an error ("loadDisconnected"), not a warning | `analysis.ts` (both programs, also the strength check) |
+| The automatic check of a proposal reports "nicht verbunden" instead of a safety factor when the optimisation found more than one anchored piece, or the check removed loose pieces, or it failed for lack of a connection | `App.tsx` (`checkRun`), gallery, compare table, result panel, project file (`broken`) |
+| Pieces of the exact result smaller than h³ are dropped | `geometry.ts` |
+| Mode B: note when the check is > 1.5× the target ("safer than asked, on purpose") | result panel |
+
+**Measured, bracket from nothing, mode B, target SF 2** (`tests/_exp`, not committed; the committed test is
+`tests/genrobust.test.ts`):
+
+| Δη | Iterations | One piece (optimiser / exact mesh) | Material of the box | Check SF |
+|---|---|---|---|---|
+| 0 (before) | 150 | no / 2 large pieces | 1.9 % | — (underconstrained) |
+| 0 (before) | 300 | edge contact only / 1 | 2.0 % | 1.49 |
+| 0.05 (default) | 150 / 300 | yes / 1 | 2.4 % / 2.3 % | 5.15 / 4.77 |
+| 0.10 | 150 / 300 | yes / 1 | 3.0 % / 2.6 % | 7.21 / 5.87 |
+| 0.15 | 150 / 300 | yes / 1 | 3.5 % / 3.3 % | 9.19 / 8.32 |
+
+The robust shape is safer than the target because the optimiser meets the target with the eroded (thinner) version.
+Δη = 0.05 is the smallest shift that kept the shape in one piece; it costs 15 % more material than the run that
+failed, for a check SF 3.2× higher.
+
+**L-bracket, mode B, target SF 2** (`tests/topostress.test.ts`, 30 × 30 × 2, 150 iterations; binary check: solid
+ρ̄ ≥ 0.5, stresses outside the singular band):
+
+| | One piece | Material | Model SF | Binary check SF |
+|---|---|---|---|---|
+| before (band free, Δη = 0) | no: 364 of 392 solid elements loose | 33 % | 1.99 | ≥ 1.9 (measured on the loose shape) |
+| band free, Δη = 0.05 | yes | 40 % | 2.11 | 0.14 |
+| band solid, Δη = 0 | yes | 39 % | 1.99 | 2.18 |
+| band solid, Δη = 0.05 (default) | yes | 42 % | 2.14 | 2.28 |
+| band solid, Δη = 0.10 | yes | 46 % | 2.25 | 2.30 |
+
+**Mode A (cantilever 36 × 18 × 4, 30 %, rMin = 3 h, 200 iterations):** compliance 841 without, 1 056 with Δη = 0.10
+(+26 %), 5 452 with 0.15 without the β ramp (a flat slab along the bottom edge) and 5 487 with it, 2 421 with 0.20.
+Cantilever 24 × 12 × 4 (rMin = 3 h, 120 iterations, `tests/genrobust.test.ts`): 1 210 without, 2 270 with Δη = 0.05 (1.88×). Mode A does not need it: a design in two pieces has an enormous compliance and is never optimal. Its results are now
+checked for connectivity like those of mode B.
+
+**Still open.** A minimum member size that is guaranteed (OptiStruct's MINDIM) would need the dilated design too
+(three solves per iteration). A level-set method like Fusion's would be a new optimiser, not a fix; the tests above
+show that the density method with the robust formulation and the connectivity check gives shapes in one piece.
+
 ## 3. Diversity (phase 2)
 
 ### Parameters (`GenDiversity`, `genVariants`)
@@ -273,6 +350,7 @@ coarsest level, refreshed every iteration, is below 1 %.
 | 3 | Explore: filters, compare, "Von hier weiter", coarse-then-fine with a time estimate | done |
 | 4 | Overhang filter (Langelaar 2016) | done |
 | 5 | Design from nothing: connectors, box design space, free space in front of supports and loads; topology only removes | done |
+| 6 | Shapes that hold together: robust formulation (mode B), connectivity check, island removal, honest check | done |
 
 Not planned for now: neural generative models and GPU computation (WebGPU).
 
@@ -311,6 +389,16 @@ Not planned for now: neural generative models and GPU computation (WebGPU).
 | Overlapping connectors | Warning only | A Boolean union would need manifold-3d before every voxelisation. |
 | Project format | Version 4 with optional `gen.connectors`, box bounds, `keep.part`, `avoid.clear` | Additive; older readers ignore the fields. |
 
+**Phase 6 (shapes that hold together)**
+
+| Plan | Implemented | Reason |
+|---|---|---|
+| Robust formulation with eroded, blueprint and dilated designs (three solves) | Eroded physics, blueprint volume (one solve, as cheap as before) | Wang et al. show that for compliance the eroded design is the worst case; the stresses are also highest in the thinnest version. |
+| Robust formulation in both modes | Mode B only (Δη = 0.05), mode A off by default (`robust` option) | Mode A: +26 % to +88 % compliance (Δη = 0.05–0.1) and a slab at 0.15; disconnected designs are not optimal in mode A anyway. |
+| Δη = 0.15 (literature: η_e = 0.7–0.75) | 0.05, ramped in with β | The Gaussian filter here is narrow (σ = 1.5 voxels); 0.1–0.15 made the shapes 3–4× safer than the target. Without the ramp the eroded view hid members while they formed. |
+| Connectivity across faces | Across faces, edges and corners | The smoothed surface joins diagonal voxels; face connectivity called a one-piece mesh "disconnected". |
+| A new optimiser (level set) | Not built | The measured problem is solved by the changes above; a level-set method would be a second optimiser to maintain. |
+
 ## 9. Tests
 
 | Test | Covers |
@@ -320,6 +408,23 @@ Not planned for now: neural generative models and GPU computation (WebGPU).
 | `tests/topooverhang.test.ts` | Overhang filter forward, finite differences for 3 directions and through the whole chain, cantilever. |
 | `tests/project.test.ts` | Project v4 round trip with all generative parameters; migration of v3 files. |
 | `tests/genscratch.test.ts` | Connector meshes (closed, analytic volume), overlap, migration; bracket from nothing: bores free, connectors kept, connected, volume; without free space the bores fill; exact result, carry-over and normal analysis (SF). |
+| `tests/genrobust.test.ts` | Robust gradients (finite differences: eroded compliance, blueprint volume), cantilever with and without, `solidPieces` (islands, bridges, keep and keep-free cells), the analysis refusing a load on a loose piece, bracket from nothing in mode B: one piece in the optimiser and the exact mesh, check without loose pieces and SF ≥ 0.9 × target. |
 | `e2e/apps.mjs` | Three start cards, steps and colours per program, Essential count / Advanced lists, bridges, `?app=gd`. |
 | `e2e/gen.mjs` | Advanced study of two variants, gallery, open a proposal and back, project round trip opened from the check. |
 | `e2e/genexplore.mjs` | Diversity 3 with coarse-then-fine and overhang filter, groups, filters, compare, "Von hier weiter", overhang row, project v4 round trip. |
+
+## Sources (§2b)
+
+- Autodesk, Fusion 360 generative design introduction (preserve / obstacle geometry, starting shape, outcomes):
+  https://www.autodesk.com/autodesk-university/article/Fusion-360-Introduction-Generative-Design-2020
+- Autodesk, Topology optimization and Autodesk Fusion (level-set method, linear-static analysis):
+  https://www.autodesk.com/products/fusion-360/blog/topology-optimization-and-autodesk-fusion/
+- Altair OptiStruct, minimum member size control (MINDIM):
+  https://help.altair.com/hwsolvers/os/topics/solvers/os/structural_c_clip_with_minimum_member_size_control_design_r.htm
+- Altair OptiStruct, manufacturing constraints in topology optimisation:
+  https://help.altair.com/hwsolvers/os/topics/solvers/os/mfg_topology_opt_intro_c.htm
+- Zhou, M., Shyy, Y. K. & Thomas, H. L. (2001). Checkerboard and minimum member size control in topology
+  optimization. *Struct. Multidisc. Optim.* 21, 152–158. https://link.springer.com/article/10.1007/s001580050179
+- Wang, F., Lazarov, B. S. & Sigmund, O. (2011). On projection methods, convergence and robust formulations in
+  topology optimization. *Struct. Multidisc. Optim.* 43, 767–784.
+- Reviews of robust and length-scale formulations: https://arxiv.org/pdf/2101.08605, https://arxiv.org/pdf/2003.00263

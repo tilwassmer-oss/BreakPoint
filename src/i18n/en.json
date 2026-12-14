@@ -652,7 +652,7 @@
   "topo.limit1": "“As stiff as possible” optimises stiffness, not strength: the automatically checked safety factor shows whether the shape holds.",
   "topo.limit2": "The optimisation treats the material the same in every direction (isotropic): print direction and layer adhesion only count in the automatic check. Overhangs are not considered yet – support material may be needed. The thinnest members are about 3 voxels thick.",
   "topo.limit2Overhang": "The optimisation treats the material the same in every direction (isotropic): print direction and layer adhesion only count in the automatic check. Overhangs above 45° were avoided on the coarse voxel grid – bridges, wall thickness and the placement on the bed are not checked; verify in the slicer. The thinnest members are about 3 voxels thick.",
-  "topo.limit3": "Self weight is not part of the optimisation. The surface is smoothed and encloses as much material as the solid voxels; in keep zones it is the original, keep-free zones are cut out exactly.",
+  "topo.limit3": "Self weight is not part of the optimisation. The surface is smoothed and encloses as much material as the solid voxels; in keep zones it is the original, keep-free zones are cut out exactly. Loose pieces without a link to a support, load or keep zone are removed; if the shape is not one piece, \"not connected\" is shown instead of a safety factor.",
   "topo.goal": "Optimisation goal",
   "topo.goal.stiff": "As stiff as possible",
   "topo.goal.light": "As light as possible",
@@ -1102,5 +1102,10 @@
   "topo.setup.clearanceDepth": "Depth",
   "topo.setup.keepConnectors": "The connections are kept completely.",
   "topo.summarySpace": "With {p} % of the design space the shape reaches about {s} % of the stiffness of the completely filled design space.",
-  "topo.massSpace": "Mass (full design space → shape)"
+  "topo.massSpace": "Mass (full design space → shape)",
+  "error.loadDisconnected": "A load sits on a piece that is not connected to any support. The model cannot carry the load like this – there is no meaningful safety factor. Connect the piece to a support or support it directly.",
+  "topo.checkBroken": "not connected – no safety factor",
+  "gen.broken": "not connected",
+  "gen.brokenHelp": "The shape is not one piece that joins supports and loads. A safety factor would be meaningless. More material, another target or more iterations usually help.",
+  "topo.over": "The shape is safer than asked (safety {sf} instead of {t}). This is on purpose: the optimisation computes a slightly thinner version of every shape, so that no hairline links appear that only hold in the model."
 }
