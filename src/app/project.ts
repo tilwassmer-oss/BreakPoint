@@ -68,8 +68,17 @@ export interface ProjectData {
    * with the automatic keep zone) */
   topoSetup?: TopoSetup;
   /** generative design: its parameters and proposals (version 3: `study`, only the proposals) */
-  gen?: { params?: GenParams; variants: ProjectVariant[]; /** design from nothing: its connectors (the model is their union) */ connectors?: Connector[] };
+  gen?: { params?: GenParams; variants: ProjectVariant[]; /** design from nothing: its connectors (the model is their union) */ connectors?: Connector[];
+    /** the proposals are a volume series (cards with params.sweep): compression ratios of the stored peak stresses,
+     *  density of the series' material (g/cm³) and its number of steps */
+    sweep?: SweepMeta };
   result: PublicResult | null;
+}
+
+export interface SweepMeta {
+  ratios: number[];
+  density: number;
+  total: number;
 }
 
 /** a study variant as saved: the card and the densities to rebuild its shape from (8-bit, the surface is not stored) */
@@ -91,6 +100,8 @@ export interface ProjectVariant {
   iterations?: number;
   seconds?: number;
   hints?: string[];
+  /** volume series: peak stress per compression ratio of the series (MPa) */
+  peak?: number[];
   stored?: StoredVariant;
 }
 
@@ -120,8 +131,11 @@ export function migrateGen(raw: unknown): ProjectData['gen'] {
   const variants = migrateStudy(g?.variants);
   const params = migrateGenParams(g?.params);
   const connectors = migrateConnectors(g?.connectors);
+  const sw = g?.sweep as Record<string, unknown> | undefined;
+  const sweep = sw && Array.isArray(sw.ratios) && sw.ratios.length && sw.ratios.every(num) && num(sw.density) && sw.density > 0 && num(sw.total)
+    ? { ratios: sw.ratios as number[], density: sw.density, total: Math.max(1, Math.round(sw.total)) } : undefined;
   return variants || params || connectors.length
-    ? { ...(params ? { params } : {}), variants: variants ?? [], ...(connectors.length ? { connectors } : {}) } : undefined;
+    ? { ...(params ? { params } : {}), variants: variants ?? [], ...(connectors.length ? { connectors } : {}), ...(sweep && variants ? { sweep } : {}) } : undefined;
 }
 
 /** checks a study read from a file; unusable variants are left out, unusable densities dropped */
@@ -150,6 +164,7 @@ export function migrateStudy(raw: unknown): ProjectVariant[] | undefined {
       iterations: num(v.iterations) ? v.iterations : undefined,
       seconds: num(v.seconds) ? v.seconds : undefined,
       ...(Array.isArray(v.hints) ? { hints: v.hints.map(String) } : {}),
+      ...(Array.isArray(v.peak) && v.peak.length && v.peak.every(num) ? { peak: v.peak as number[] } : {}),
       ...(okStored ? { stored: st as unknown as StoredVariant } : {}),
     });
   }

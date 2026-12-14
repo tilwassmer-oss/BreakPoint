@@ -10,6 +10,7 @@ import { make3mf } from '../core/topo/threemf';
 import {
   dequantize, paretoFront, quantize, genCount, genVariants, continueFrom, estimateStudy, fineCandidates, measuredRate,
   GEN_COARSE, GEN_FINE_ITER, GEN_FINE_MAX, GEN_NOISE, GEN_RATE0, type GenDiversity, type GenParams, type VariantParams,
+  estimateSweep, sweepFractions, sweepRatios, SWEEP_COARSE, SWEEP_FIRST_ITER, SWEEP_ITER, SWEEP_STEPS,
 } from '../core/gen/variants';
 import { clusterByIoU, iouMatrix, IOU_SAME, paretoOrder } from '../core/gen/cluster';
 import type { DensityField } from '../core/topo/start';
@@ -20,6 +21,7 @@ import { loadManifold } from '../worker/manifold';
 import { voxelSurface } from '../core/topo/optimize';
 import { renderThumbnail } from '../viewer/thumbnail';
 import { GenGallery, type GenCard } from './GenGallery';
+import { GenSweep, sweepBest, sweepRows } from './GenSweep';
 import { GenSetup } from './GenSetup';
 import { ConnectorEditor } from './ConnectorEditor';
 import { connectorsModel, type Connector } from '../core/gen/connectors';
@@ -50,7 +52,7 @@ import { RunningModal, type RunState } from './RunningModal';
 import { regionCentroidNormal, SUPPORT_COLORS, supportGlyph } from './glyphs';
 import { combine, commit, discRegion, emptyHistory, fillHoles, meshEps, redo, undo, type SelectMode, type SelHistory } from './selection';
 import { Icon, StepIcon, type IconName } from './icons';
-import { decodeProject, download, encodeProject, isProjectFile, PROJECT_EXT, ProjectError, type ProjectData, type ProjectVariant, type StoredVariant } from './project';
+import { decodeProject, download, encodeProject, isProjectFile, PROJECT_EXT, ProjectError, type ProjectData, type ProjectVariant, type StoredVariant, type SweepMeta } from './project';
 import { accuracyNote, describeResult, initialView, ResultPanel, ViewBar, type BandView, type ForceUnit, type SaveKind, type ViewState } from './ResultScreen';
 import { reportHtml, valuesCsv, type ReportValue } from './report';
 import { bandLevels, convergenceBand } from '../core/convergence';
@@ -517,11 +519,12 @@ export function App() {
   const checkStop = useRef<(() => void) | null>(null);
   // variant study (phase 5): parameter lists, the variants, the one shown, whether the open design came from it
   /** Essential generative design: the number of proposals */
-  const [genN, setGenN] = useState(4);
+  const genN = 4;
   /** generative design: the user chose to use a whole part as the design space (otherwise a new design from nothing) */
   const [genPart, setGenPart] = useState(false);
   const [studyParams, setStudyParams] = useState<GenParams>({ mode: 'stiff', values: [0.25, 0.35], rMins: [null], materials: [] });
-  const [study, setStudy] = useState<{ variants: GenVariant[]; model: { name: string } } | null>(null);
+  /** the proposals of the generative design; `sweep`: they are a volume series (GenSweep), running while computed */
+  const [study, setStudy] = useState<{ variants: GenVariant[]; model: { name: string }; sweep?: SweepMeta & { running?: boolean } } | null>(null);
   const [studySel, setStudySel] = useState(-1);
   const [studyNote, setStudyNote] = useState<string | null>(null);
   const studyAbort = useRef(false);
@@ -530,7 +533,7 @@ export function App() {
   /** rejects the running optimisation promise when it is cancelled */
   const topoStop = useRef<(() => void) | null>(null);
   /** study read from a project, applied when its model is shown */
-  const pendingStudy = useRef<{ variants: GenVariant[] } | null>(null);
+  const pendingStudy = useRef<{ variants: GenVariant[]; sweep?: SweepMeta } | null>(null);
   const [showPart, setShowPart] = useState(true);
   const runTopo = useRef<TopoOptions | null>(null);
   useEffect(() => {
@@ -570,7 +573,7 @@ export function App() {
     const ps = pendingStudy.current;
     pendingStudy.current = null;
     const checking = !!origin && model !== origin.model;
-    setStudy((prev) => (ps && model ? { variants: ps.variants, model } : prev && (checking || prev.model === model) ? prev : null));
+    setStudy((prev) => (ps && model ? { variants: ps.variants, model, ...(ps.sweep ? { sweep: ps.sweep } : {}) } : prev && (checking || prev.model === model) ? prev : null));
   }, [model]);
   // the study varies the share of material (A) or the safety factor (B), as the chosen goal
   useEffect(() => {
@@ -590,6 +593,8 @@ export function App() {
   const [grid, setGrid] = useState(0);
 
   const material = materials.find((m) => m.id === matId) ?? materials[0];
+  /** the material as the volume series converts it (mass by density, safety factor by allowable stress and criterion) */
+  const sweepMat = { id: material.id, name: matName(material), density: material.density, allow: allowableStress(material), ratio: compressionRatio(material) };
   // 3D printing only for plastics; walls & infill only for FDM plastics. The settings stay when switching material.
   const printAvailable = printable(material);
   // memoised: a new array on every render would recompute the material comparison (and the band) each time
@@ -1206,7 +1211,7 @@ export function App() {
     const p = await decodeProject(new Uint8Array(await file.arrayBuffer()));
     const m = makeModel(p.name, p.mesh);
     pendingSetup.current = p.topoSetup ?? defaultTopoSetup();
-    pendingStudy.current = p.gen?.variants.length ? { variants: p.gen.variants.map((v) => ({ ...v })) } : null;
+    pendingStudy.current = p.gen?.variants.length ? { variants: p.gen.variants.map((v) => ({ ...v })), ...(p.gen.sweep ? { sweep: p.gen.sweep } : {}) } : null;
     if (p.gen?.params) setStudyParams(p.gen.params);
     setConnectors(p.gen?.connectors ?? null);
     if (p.gen?.connectors) setApp('gen');
@@ -1329,11 +1334,12 @@ export function App() {
       }
       return [{ ...card, state: card.state === 'running' ? 'queued' : card.state, ...(sv ? { stored: sv } : {}) }];
     });
-    let bytes = await encodeProject({ ...p, gen: { ...p.gen!, variants: save() } });
+    const sweepMeta = study?.sweep ? { sweep: { ratios: study.sweep.ratios, density: study.sweep.density, total: study.sweep.total } } : {};
+    let bytes = await encodeProject({ ...p, gen: { ...p.gen!, variants: save(), ...sweepMeta } });
     if (bytes.length > STUDY_SAVE_MB * 1e6) {
       const front = paretoFront(st.map((v) => ({ mass: v.state === 'done' ? v.massG ?? Infinity : Infinity, sf: v.state === 'done' ? v.sf ?? null : null })));
       if (front.some((f, i) => !f && st[i].state === 'done') && window.confirm(t('gen.bigSave', { mb: fmt(bytes.length / 1e6, 0) }))) {
-        bytes = await encodeProject({ ...p, gen: { ...p.gen!, variants: save(front) } });
+        bytes = await encodeProject({ ...p, gen: { ...p.gen!, variants: save(front.map((f, i) => f || st[i].params.sweep != null)), ...sweepMeta } });
       }
     }
     download(bytes, baseName(model.name) + PROJECT_EXT);
@@ -1599,9 +1605,9 @@ export function App() {
    * Coarse-then-fine: once the coarse round is done, the best proposal of each shape group (at most GEN_FINE_MAX)
    * is run again on the fine grid, starting from its coarse shape.
    */
-  async function runStudy(resume: boolean | VariantParams[] = false) {
+  async function runStudy(resume: boolean | VariantParams[] = false): Promise<{ variants: GenVariant[] } | null> {
     const checked = checkedInput(true);
-    if (!checked || !model) return;
+    if (!checked || !model) return null;
     stopBackground();
     const params = genRunParams();
     const card = (p0: VariantParams): GenVariant => {
@@ -1625,7 +1631,7 @@ export function App() {
     const todo = st.variants.map((v, i) => (v.state === 'queued' || v.state === 'running' ? i : -1)).filter((i) => i >= 0);
     if (!todo.length) {
       // coarse-then-fine: the best of each shape group again on the fine grid
-      if (fineRound || studyAbort.current || !st.variants.some((v) => v.params.coarse && v.state === 'done')) break;
+      if (fineRound || studyAbort.current || !st.variants.some((v) => v.params.coarse && v.params.sweep == null && v.state === 'done')) break;
       fineRound = true;
       const cand = fineCandidates(st.variants, groupsOf(st.variants)?.leaders ?? null);
       if (!cand.length) break;
@@ -1680,10 +1686,105 @@ export function App() {
     runTopo.current = null;
     setStudyNote(null);
     if (st.variants.some((v) => v.state === 'done')) {
-      setStudySel(st.variants.findIndex((v) => v.state === 'done'));
+      // proposals added to a study ("Von hier weiter", fine): the first of them, else the first finished one
+      const added = Array.isArray(resume) ? st.variants.length - resume.length : -1;
+      setStudySel(added >= 0 && st.variants[added]?.state === 'done' ? added : st.variants.findIndex((v) => v.state === 'done'));
       setShowPart(true);
       setScreen('study');
     }
+    return st;
+  }
+
+  /**
+   * Volume series ("Reihe"): mode A from much to little material on a coarse grid (sweepTopology in the worker), every
+   * step a card as it comes. Material and wanted safety factor are chosen afterwards in GenSweep; the chosen step is
+   * computed fine from its shape (runStudy with a fine "Von hier weiter").
+   */
+  async function runSweep() {
+    const checked = checkedInput(true);
+    if (!checked || !model) return;
+    stopBackground();
+    const job = topoJob(checked, { ...dsetup, mode: 'stiff' });
+    const input: AnalysisInput = { ...job.input, targetVoxels: Math.max(2000, Math.round((job.input.targetVoxels ?? 25_000) * SWEEP_COARSE)) };
+    const fr = sweepFractions();
+    const ratios = sweepRatios([...materials, material].map(compressionRatio));
+    const meta: SweepMeta = { ratios, density: material.density, total: fr.length };
+    const keys = { model, supportsKey: JSON.stringify(supports), loadsKey: JSON.stringify(loads) };
+    let st: { variants: GenVariant[]; model: { name: string }; sweep: SweepMeta & { running?: boolean } } = { model, variants: [], sweep: { ...meta, running: true } };
+    setStudy(st);
+    setStudySel(-1);
+    setShowPart(true);
+    setScreen('study');
+    runInput.current = input;
+    runTopo.current = job.topo;
+    setRunning({ stage: 'voxelize', fraction: 0 });
+    studyAbort.current = false;
+    let err: string | null = null;
+    await new Promise<void>((resolve) => {
+      const w = new Worker(new URL('../worker/analysis.worker.ts', import.meta.url), { type: 'module' });
+      worker.current = w;
+      const end = () => {
+        w.terminate();
+        if (worker.current === w) worker.current = null;
+        topoStop.current = null;
+        resolve();
+      };
+      topoStop.current = end;
+      w.onmessage = (e: MessageEvent<WorkerOut>) => {
+        const msg = e.data;
+        if (msg.type === 'progress') { setRunning({ stage: msg.stage, fraction: msg.fraction, info: msg.info }); return; }
+        if (msg.type === 'sweepStep') {
+          const res = msg.result;
+          const broken = res.connected === false;
+          const card: GenVariant = {
+            params: { mode: 'stiff', value: res.target, rMin: null, material: material.id, coarse: true, sweep: msg.index },
+            materialName: matName(material), state: 'done',
+            run: { res, ...keys, volume: res.target, mode: 'stiff', sfTarget: dsetup.sfTarget, ...(broken ? { check: { state: 'broken' as const } } : {}) },
+            thumb: renderThumbnail(res.surface), massG: (res.domainMassG ?? res.massG) * res.volumeSolid,
+            stiff: res.compliance > 0 ? res.compliance0 / res.compliance : 0, sf: null, ...(broken ? { broken: true } : {}),
+            iterations: res.iterations, seconds: res.seconds, ...(res.stressPeak ? { peak: res.stressPeak } : {}),
+            ...(res.hints.length ? { hints: res.hints } : {}),
+          };
+          st = { ...st, variants: [...st.variants, card] };
+          setStudy(st);
+          if (msg.index === 0) setStudySel(0);
+          return;
+        }
+        if (msg.type === 'error') err = msg.code === 'generic' ? t('error.generic', { msg: msg.message }) : t(`error.${msg.code}` as Key);
+        end();
+      };
+      w.onerror = (e) => { err = t('error.generic', { msg: e.message }); end(); };
+      w.postMessage({ type: 'sweep', input, topo: job.topo, threads: THREADS,
+        sweep: { volumes: fr, relative: true, stopWhenBroken: true, maxIter: SWEEP_ITER, firstIter: SWEEP_FIRST_ITER, ratios } } satisfies WorkerIn);
+    });
+    setRunning(null);
+    runTopo.current = null;
+    if (err) setRunError(err);
+    // the time model learns this computer's speed from the whole series
+    const secs = st.variants.reduce((a, v) => a + (v.seconds ?? 0), 0), its = st.variants.reduce((a, v) => a + (v.iterations ?? 0), 0);
+    const vox = st.variants[0]?.run?.res.voxels ?? 0;
+    const rate = vox > 0 ? measuredRate(secs, vox, its, 'stiff') : NaN;
+    if (Number.isFinite(rate) && rate > 0) persist('printcheck.genRate', genRate() === GEN_RATE0 ? rate : 0.7 * genRate() + 0.3 * rate);
+    st = { ...st, sweep: { ...meta, total: st.variants.length } };
+    setStudy(st);
+    if (!st.variants.length) { setScreen('edit'); return; }
+    // the lightest step that holds the wanted safety factor (else the last one that is one piece)
+    const rows = sweepRows(st.variants, ratios, meta.density, sweepMat, dsetup.sfTarget);
+    const b = sweepBest(rows);
+    const lastWhole = [...rows].reverse().find((r) => !r.broken);
+    setStudySel(b >= 0 ? rows[b].i : lastWhole?.i ?? rows[0]?.i ?? 0);
+  }
+
+  /** what an opened study shows first: in a series the last fine rerun (else the suggested step), else the first finished proposal */
+  function firstShown(st: { variants: GenVariant[]; sweep?: SweepMeta }): number {
+    if (st.sweep) {
+      const fine = st.variants.map((v, i) => (v.params.fine && v.params.from != null && v.state === 'done' ? i : -1)).filter((i) => i >= 0);
+      if (fine.length) return fine[fine.length - 1];
+      const rows = sweepRows(st.variants, st.sweep.ratios, st.sweep.density, sweepMat, dsetup.sfTarget);
+      const b = sweepBest(rows);
+      if (rows.length) return b >= 0 ? rows[b].i : rows[rows.length - 1].i;
+    }
+    return st.variants.findIndex((v) => v.state === 'done' && !!v.run);
   }
 
   /**
@@ -2743,19 +2844,34 @@ export function App() {
     const est = estimateStudy(vs, vox, mode === 'fast' ? 150 : 300, genRate(), studyParams.coarseFine ? Math.min(GEN_FINE_MAX, vs.length) : 0);
     return { ...est, n: vs.length, fine: studyParams.coarseFine ? Math.min(GEN_FINE_MAX, vs.length) : 0 };
   })();
-  /** "Generatives Design": the same steps 1–5, then goal and limits, then what varies; a gallery of proposals */
+  const sweepEst = model ? estimateSweep(Math.min(advanced ? voxelTarget : MODE_TARGET[mode], TOPO_MAX_VOXELS), SWEEP_STEPS, genRate()) : 0;
+  /** step 5: the volume series; material and goal follow after it (GenSweep) */
+  const sweepSec = (
+    <section class={`gen-sweep-sec ${model ? '' : 'disabled'}`}>
+      <h2><StepIcon name="vary" n={5} />{t('gen.stepSweep')} <Info text={t('sweep.help')} /></h2>
+      <p class="small">{t('gen.sweepText', { n: SWEEP_STEPS })}</p>
+      {model && <p class="small muted" data-sweep-estimate={Math.round(sweepEst)}>{t('gen.sweepEstimate', { t: fmtMin(sweepEst), n: SWEEP_STEPS })}</p>}
+      {runBlock(<button class="primary" data-sweep-run disabled={!model} onClick={() => void runSweep()}>{t('gen.sweepRun')}</button>)}
+      <p class="muted small gen-limits" data-sweep-sec-limits>{t('sweep.limits')}</p>
+    </section>
+  );
+  /** "Generatives Design": the same steps 1–4, then the volume series; Advanced also targeted proposals (goal, variants) */
   const genPanel = (
     <>
       {!running && model && study && study.model === model && (
         <div class="row gd-open">
-          <button class="secondary top" data-study-open onClick={() => { setStudySel((i) => (i >= 0 ? i : study.variants.findIndex((v) => v.state === 'done' && !!v.run))); setScreen('study'); }}>
+          <button class="secondary top" data-study-open onClick={() => { setStudySel((i) => (i >= 0 ? i : firstShown(study))); setScreen('study'); }}>
             {t('gen.open')}<Icon name="forward" size={16} />
           </button>
         </div>
       )}
       {advChipEl}{connectors !== null ? scratchSec : modelSec}{supportsSec}{loadsSec}{zonesSec}
+      {sweepSec}
+      {advanced && (
+      <details class="gen-targeted" data-gen-targeted>
+      <summary>{t('gen.targeted')} <Info text={t('gen.targetedHelp')} /></summary>
       <section class={`gd-goal ${model ? '' : 'disabled'} ${activeSec === 'material' ? 'sec-on' : ''}`}>
-        <h2><StepIcon name="goal" n={5} />{t('gen.stepGoal')} <Info text={t('gen.goalHelp')} /></h2>
+        <h2><StepIcon name="goal" n={6} />{t('gen.stepGoal')} <Info text={t('gen.goalHelp')} /></h2>
         <div class="seg gd-mode" role="group" aria-label={t('topo.goal')}>
           {(['light', 'stiff'] as const).map((m) => (
             <button key={m} class={dsetup.mode === m ? 'on' : ''} aria-pressed={dsetup.mode === m} data-gd-mode={m} disabled={!!running}
@@ -2786,20 +2902,8 @@ export function App() {
         {materialBody}
       </section>
       <section class={`gen-vary ${model ? '' : 'disabled'}`}>
-        <h2><StepIcon name="vary" n={6} />{t('gen.stepVary')} <Info text={t('gen.toggleHelp')} /></h2>
-        {advanced ? (
-          <GenSetup params={genParams} onChange={setStudyParams} materials={materials.map((m) => ({ id: m.id, name: matName(m) }))} disabled={!model || !!running} cases={caseNames.length} />
-        ) : (
-          <div class="gd-group gen-count">
-            <span class="gd-label">{t('gen.nProposals')}</span>
-            <div class="seg" role="group" aria-label={t('gen.nProposals')}>
-              {[3, 4, 5, 6].map((n) => (
-                <button key={n} class={genN === n ? 'on' : ''} aria-pressed={genN === n} data-gen-n={n} disabled={!!running} onClick={() => setGenN(n)}>{n}</button>
-              ))}
-            </div>
-            <small class="muted">{t('gen.countSame')}</small>
-          </div>
-        )}
+        <h2><StepIcon name="vary" n={7} />{t('gen.stepVary')} <Info text={t('gen.toggleHelp')} /></h2>
+        <GenSetup params={genParams} onChange={setStudyParams} materials={materials.map((m) => ({ id: m.id, name: matName(m) }))} disabled={!model || !!running} cases={caseNames.length} />
         <label class="check small gen-cf">
           <input type="checkbox" checked={!!studyParams.coarseFine} disabled={!model || !!running} data-gen-cf
             onChange={(e) => setStudyParams({ ...studyParams, coarseFine: (e.target as HTMLInputElement).checked })} />
@@ -2814,9 +2918,11 @@ export function App() {
                 : t('gen.estimateCf', { t: fmtMin(genEstimate.seconds), all: fmtMin(genEstimate.allFine), n: genEstimate.fine })}
           </p>
         )}
-        {runBlock(<button class="primary" data-study-run disabled={!model || (advanced && genCount(genParams) < 1)} onClick={() => void runStudy()}>{t('gen.run')}</button>)}
+        <button class="primary" data-study-run disabled={!model || !!running || (advanced && genCount(genParams) < 1)} onClick={() => void runStudy()}>{t('gen.run')}</button>
         <p class="muted small gen-limits" data-gen-limits>{t(dsetup.overhang ? 'gen.limitsOverhang' : 'gen.limits')}</p>
       </section>
+      </details>
+      )}
     </>
   );
 
@@ -2905,6 +3011,17 @@ export function App() {
               showPart={showPart} onShowPart={setShowPart}
               onStl={saveDesignStl} on3mf={() => void saveDesign3mf()} onBack={() => setScreen(gen && study ? 'study' : 'edit')} onVerify={shownRun.model === model ? verifyDesign : null}
               onRetarget={!gen && shownRun.model === model && !running ? retargetDesign : null} />
+          ) : gen && screen === 'study' && study?.sweep ? (
+            <GenSweep cards={study.variants} ratios={study.sweep.ratios} density0={study.sweep.density} total={study.sweep.total}
+              running={!!study.sweep.running} progress={study.sweep.running ? running : null} onCancel={() => setAskCancel(true)}
+              selected={studySel} onSelect={setStudySel} material={sweepMat}
+              materials={materials.map((m) => ({ id: m.id, name: matName(m) }))} onMaterial={setMatId}
+              sfTarget={dsetup.sfTarget} onSfTarget={(v) => setDsetup((x) => ({ ...x, sfTarget: v }))}
+              onFine={study.model === model && !running ? (add) => void runStudy(add).then((r) => {
+                const v = r?.variants[r.variants.length - 1];
+                if (v?.state === 'done' && v.run) { setGenRun(v.run); setShowPart(true); setScreen('design'); }
+              }) : null}
+              onOpen={(i) => void openVariant(i)} onBack={() => setScreen('edit')} />
           ) : gen && screen === 'study' && study ? (
             <GenGallery cards={study.variants} groups={genGroups} onContinue={study.model === model && !running ? (add) => void runStudy(add) : null} selected={studySel} onSelect={setStudySel} onOpen={(i) => void openVariant(i)}
               onBack={() => setScreen('edit')} onResume={study.model === model && !running ? () => void runStudy(true) : null} />
@@ -2962,7 +3079,7 @@ export function App() {
           onClose={() => setShowTable(false)}
         />
       )}
-      {running && <RunningModal key={studyNote ?? ''} note={studyNote} run={running} input={runInput.current} topo={runTopo.current} unit={unitK} onCancel={() => setAskCancel(true)} />}
+      {running && !(screen === 'study' && study?.sweep?.running) && <RunningModal key={studyNote ?? ''} note={studyNote} run={running} input={runInput.current} topo={runTopo.current} unit={unitK} onCancel={() => setAskCancel(true)} />}
       {running && askCancel && (
         <Confirm title={t('cancel.title')} yes={t('cancel.yes')} no={t('cancel.no')} danger onYes={cancel} onNo={() => setAskCancel(false)}>
           <p>{t('cancel.text')}</p>

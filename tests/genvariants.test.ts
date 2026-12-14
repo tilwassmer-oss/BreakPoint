@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { dequantize, paretoFront, quantize, GEN_MAX, genCount, genVariants } from '../src/core/gen/variants';
+import { dequantize, paretoFront, quantize, GEN_MAX, genCount, genVariants, fineCandidates, continueFrom, sweepFractions, sweepRatios, sweepSF, estimateSweep, SWEEP_FROM, SWEEP_TO, SWEEP_SF_FACTOR } from '../src/core/gen/variants';
 
 describe('Generative design: variants, Pareto front, stored densities', () => {
   it('combines values × rMin × material, at most GEN_MAX', () => {
@@ -49,5 +49,35 @@ describe('Generative design: variants, Pareto front, stored densities', () => {
     expect(vs.every((v) => v.massG === 42)).toBe(true);
     // the mass budget is a stiff-mode goal only
     expect(genVariants({ ...mass, mode: 'light' }).every((v) => v.massG === undefined)).toBe(true);
+  });
+
+  it('volume series: geometric shares, distinct ratios, SF estimate from the nearest ratio, time estimate', () => {
+    const f = sweepFractions(8);
+    expect(f.length).toBe(8);
+    expect(f[0]).toBeCloseTo(SWEEP_FROM, 12);
+    expect(f[7]).toBeCloseTo(SWEEP_TO, 12);
+    for (let i = 2; i < 8; i++) expect(f[i] / f[i - 1]).toBeCloseTo(f[1] / f[0], 12);
+    expect(sweepFractions(1)).toEqual([SWEEP_FROM]);
+    expect(sweepRatios([1.3, 1, 1.30004, 1.2])).toEqual([1, 1.2, 1.3]);
+    // peaks for r = 1 and r = 1.3: the material with r = 1.25 takes the 1.3 peak
+    expect(sweepSF([10, 20], [1, 1.3], 40, 1.25)).toBeCloseTo((SWEEP_SF_FACTOR * 40) / 20, 12);
+    expect(sweepSF([10, 20], [1, 1.3], 40, 1)).toBeCloseTo((SWEEP_SF_FACTOR * 40) / 10, 12);
+    expect(sweepSF(undefined, [1], 40, 1)).toBeNull();
+    expect(sweepSF([0], [1], 40, 1)).toBeNull();
+    expect(estimateSweep(30000, 8)).toBeGreaterThan(estimateSweep(30000, 4));
+  });
+
+  it('the coarse-then-fine round leaves the steps of a series alone (the user picks one), fine reruns of them count', () => {
+    const step = (i: number) => ({ params: { mode: 'stiff' as const, value: 0.3 - i * 0.05, rMin: null, material: 'pla', coarse: true, sweep: i }, state: 'done', massG: 50 - i * 10, sf: 5 - i });
+    const cards: { params: Parameters<typeof continueFrom>[0]; state: string; massG?: number; sf?: number | null }[] = [step(0), step(1), step(2)];
+    expect(fineCandidates(cards, null)).toEqual([]);
+    // a fine rerun picked from step 2 keeps its value and does not bring the other steps along
+    const fine = { ...cards[2].params, sweep: undefined, coarse: undefined, fine: true, from: 2 };
+    cards.push({ params: fine, state: 'done', massG: 30, sf: 3 });
+    expect(fineCandidates(cards, null)).toEqual([]);
+    expect(continueFrom(cards[2].params, 2).sweep).toBeUndefined();
+    // an ordinary coarse proposal still gets its fine rerun
+    cards.push({ params: { mode: 'stiff', value: 0.2, rMin: null, material: 'pla', coarse: true }, state: 'done', massG: 40, sf: 4 });
+    expect(fineCandidates(cards, null)).toEqual([4]);
   });
 });

@@ -35,21 +35,20 @@ await page.getByRole('button', { name: 'Essential' }).click();
 // bridge topo -> gen
 await page.locator('.app-bridge [data-to-gen]').click();
 res.bridgedTopoGen = await pill();
-// generative design, Essential: goal and the number of proposals, no parameter lists
+// generative design, Essential: steps 1–4 and the volume series (step 5); goal and lists only in Advanced
 res.genSteps = await page.locator('aside h2').allInnerTexts();
 res.accentGen = await accent();
-res.genCounts = await page.locator('[data-gen-n]').count();
-await page.locator('[data-gen-n="5"]').click();
-res.genSameGoal = (await page.locator('.gen-count small').innerText()).includes('dasselbe Ziel');
-res.noListsInEssential = (await page.locator('.study-setup').count()) === 0;
+res.sweepInEssential = await page.locator('[data-sweep-run]').count();
+res.noGoalInEssential = (await page.locator('[data-gd-mode], [data-gen-n], .study-setup').count()) === 0;
+await page.screenshot({ path: `${out}/apps-gen.png` });
+await page.getByRole('button', { name: 'Advanced' }).click();
+res.accentGenAdv = await accent();
+await page.locator('[data-gen-targeted] > summary').click();
+res.listsInAdvanced = (await page.locator('.study-setup').count()) === 1;
 await page.locator('[data-gd-mode=light]').click();
 res.genSfField = await page.locator('[data-gen-sf]').count();
 await page.locator('[data-gd-mode=stiff]').click();
 res.genMassField = await page.locator('[data-gen-mass]').count();
-await page.screenshot({ path: `${out}/apps-gen.png` });
-await page.getByRole('button', { name: 'Advanced' }).click();
-res.accentGenAdv = await accent();
-res.listsInAdvanced = (await page.locator('.study-setup').count()) === 1;
 res.limits = (await page.locator('.gen-vary').innerText()).includes('keine Fertigungsregeln');
 await page.screenshot({ path: `${out}/apps-gen-adv.png` });
 await page.getByRole('button', { name: 'Essential' }).click();

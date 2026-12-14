@@ -60,6 +60,7 @@ await page.locator('[data-overhang]').check();
 await page.locator('[data-overhang-dir="+X"]').click();
 res.overhangDir = await page.locator('[data-overhang-dir].on').getAttribute('data-overhang-dir');
 // goal "Masse vorgeben": 25 % of the full design space, three shapes, coarse first then fine
+await page.locator('[data-gen-targeted] > summary').click();
 await page.locator('[data-gd-mode="stiff"]').click();
 const full = +(await page.locator('[data-gen-full-mass]').getAttribute('data-gen-full-mass'));
 res.budget = Math.round(full * 0.25 * 10) / 10;

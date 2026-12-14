@@ -27,6 +27,8 @@ export interface GenCard {
   hints?: string[];
   iterations?: number;
   seconds?: number;
+  /** volume series: peak stress per compression ratio (MPa; the safety factor of any material follows from it) */
+  peak?: number[];
 }
 
 type SortKey = 'mass' | 'sf' | 'stiff';

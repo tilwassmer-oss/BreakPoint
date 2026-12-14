@@ -40,6 +40,7 @@ await page.locator('.gd-res input[type=range]').evaluate((el) => {
 });
 const res = {};
 // Advanced generative design: the goal (step 5) and the variation lists (step 6); two proposals
+await page.locator('[data-gen-targeted] > summary').click();
 await page.locator('[data-div-count="2"]').click();
 res.count = await page.locator('[data-study-count]').getAttribute('data-study-count');
 await page.locator('.study-setup').scrollIntoViewIfNeeded();

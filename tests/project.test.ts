@@ -88,4 +88,21 @@ describe('project file', () => {
     expect(q3.topoSetup!.mode).toBe('light');
     expect(q3.topoSetup!.sfTarget).toBe(3);
   });
+
+  it('keeps a volume series: steps with their peak stresses and the series data; bad series data is dropped', async () => {
+    const m = beam(20, 10, 10);
+    const base: ProjectData = { name: 'b', mesh: m, bodies: 1, material: DEFAULT_MATERIALS[0], limits: DEFAULT_LIMITS, mode: 'fast', selfWeight: false, supports: [], loads: [], result: null };
+    const step = (i: number): ProjectVariant => ({ params: { mode: 'stiff', value: 0.4 - 0.1 * i, rMin: null, material: 'pla', coarse: true, sweep: i }, materialName: 'PLA', state: 'done', massG: 30 - 10 * i, stiff: 0.5, sf: null, peak: [10 + i, 12 + i] });
+    const fine: ProjectVariant = { params: { mode: 'stiff', value: 0.2, rMin: null, material: 'petg', fine: true, from: 2 }, materialName: 'PETG', state: 'done', massG: 11, sf: 3.1 };
+    const sweep = { ratios: [1, 1.3], density: 1.24, total: 3 };
+    const q = await decodeProject(await encodeProject({ ...base, gen: { variants: [step(0), step(1), step(2), fine], sweep } }));
+    expect(q.gen!.sweep).toEqual(sweep);
+    expect(q.gen!.variants.map((v) => v.params.sweep)).toEqual([0, 1, 2, undefined]);
+    expect(q.gen!.variants[1].peak).toEqual([11, 13]);
+    expect(q.gen!.variants[3].params.from).toBe(2);
+    // series data without ratios or density: the steps stay as proposals, the series view is not offered
+    const bad = await decodeProject(await encodeProject({ ...base, gen: { variants: [step(0)], sweep: { ratios: [], density: 1.24, total: 1 } } }));
+    expect(bad.gen!.sweep).toBeUndefined();
+    expect(bad.gen!.variants).toHaveLength(1);
+  });
 });

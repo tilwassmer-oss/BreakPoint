@@ -92,7 +92,11 @@ await page.locator('[data-load-tool="brush"]').click();
 res.brushNoModeBar = (await page.locator('.sel-modes').count()) === 0 && (await page.locator('.sel-count').count()) === 1;
 await page.locator('[data-load-tool="brush"]').click();
 
-// step 5: the goal
+// step 5 in Essential: the volume series, no goal before it
+res.sweepStep = (await page.locator('[data-sweep-run]').count()) === 1 && (await page.locator('[data-gd-mode]').count()) === 0;
+// Advanced: "Gezielt rechnen" keeps the goal (Stärke / Masse vorgeben)
+await page.getByRole('button', { name: 'Advanced' }).click();
+await page.locator('[data-gen-targeted] > summary').click();
 res.goalButtons = await page.locator('[data-gd-mode]').allInnerTexts();
 await page.locator('[data-gd-mode="light"]').click();
 const sf = page.locator('[data-gen-sf]');
@@ -106,9 +110,9 @@ await page.locator('[data-gd-mode="stiff"]').click();
 res.fullMass = Number(await page.locator('[data-gen-full-mass]').getAttribute('data-gen-full-mass'));
 res.massDefault = await page.locator('[data-gen-mass]').inputValue();
 res.materialInGoal = (await page.locator('.gd-goal .mat-pick').count()) === 1;
-res.countText = (await page.locator('.gen-count small').innerText()).includes('dasselbe Ziel');
 await page.locator('.gd-goal').scrollIntoViewIfNeeded();
 await page.screenshot({ path: `${out}/genflow-goal.png` });
+await page.getByRole('button', { name: 'Essential' }).click();
 
 // the whole-part path and back to "from nothing"
 await page.locator('[data-conn-leave]').click();
@@ -123,7 +127,7 @@ const ok = res.autoScratch && res.emptyWhileTyping && res.minusAlone && res.comm
   && res.junkReverts === '-12.5' && res.arrowUp === '-11.5' && res.pickRows === 2 && res.pickAllOn && res.connectorsAfterPick === 2
   && res.supportPick === 'Fläche wählen' && res.loadTools.join('|') === 'Fläche|Kreis|Punkt|Pinsel' && res.circleField === 1 && res.brushNoModeBar
   && res.goalButtons.join('|') === 'Stärke vorgeben|Masse vorgeben' && res.sf === '2.5' && res.fullMass > 0 && res.materialInGoal
-  && res.countText && res.partPath && res.backToScratch && res.noErrors;
+  && res.sweepStep && res.partPath && res.backToScratch && res.noErrors;
 console.log(JSON.stringify(res, null, 1), errors);
 console.log(ok ? 'GENFLOW OK' : 'GENFLOW FAILED');
 await browser.close();

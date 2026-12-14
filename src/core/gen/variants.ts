@@ -66,6 +66,8 @@ export interface VariantParams {
   fine?: boolean;
   /** overhang filter (phase 4): build direction (0 x, 1 y, 2 z, sign by `overhangUp`) */
   overhang?: { axis: 0 | 1 | 2; up: 1 | -1 };
+  /** volume series: index of the step (`value` is then the share of the design region, SweepOptions.relative) */
+  sweep?: number;
 }
 
 /** the optional fields of VariantParams read from a file (wrong types are dropped) */
@@ -81,6 +83,7 @@ export function migrateVariantParams(p: Record<string, unknown>): Partial<Varian
   if (num(p.from) && p.from >= 0) out.from = Math.floor(p.from);
   if (p.fine === true) out.fine = true;
   if (p.coarse === true) out.coarse = true;
+  if (num(p.sweep) && p.sweep >= 0) out.sweep = Math.floor(p.sweep);
   const o = p.overhang as Record<string, unknown> | undefined;
   if (o && (o.axis === 0 || o.axis === 1 || o.axis === 2) && (o.up === 1 || o.up === -1)) out.overhang = { axis: o.axis, up: o.up };
   return out;
@@ -221,7 +224,8 @@ export function estimateStudy(vs: VariantParams[], voxelsFine: number, iteration
  */
 export function fineCandidates(cards: { params: VariantParams; state: string; massG?: number; sf?: number | null }[],
   leaders: number[] | null, max = GEN_FINE_MAX): number[] {
-  const done = cards.map((c, i) => ({ c, i })).filter((x) => x.c.state === 'done' && x.c.params.coarse && !x.c.params.fine
+  // steps of a volume series are previews: the user picks the one to compute fine
+  const done = cards.map((c, i) => ({ c, i })).filter((x) => x.c.state === 'done' && x.c.params.coarse && !x.c.params.fine && x.c.params.sweep == null
     && !cards.some((o) => o.params.fine && o.params.from === x.i));
   const front = paretoFront(cards.map((c) => ({ mass: c.state === 'done' ? c.massG ?? Infinity : Infinity, sf: c.state === 'done' ? c.sf ?? null : null })));
   const pool = done.filter((x) => !leaders || leaders.includes(x.i));
@@ -231,6 +235,55 @@ export function fineCandidates(cards: { params: VariantParams; state: string; ma
 
 /** "Von hier weiter": a new proposal that starts from proposal i (its shape), optionally fine or with a new value */
 export function continueFrom(p: VariantParams, i: number, patch: Partial<VariantParams> = {}): VariantParams {
-  const { seed: _s, similar: _m, coarse: _c, fine: _f, ...rest } = p;
+  const { seed: _s, similar: _m, coarse: _c, fine: _f, sweep: _w, ...rest } = p;
   return { ...rest, from: i, ...patch };
+}
+
+/**
+ * Volume series ("Reihe"): shares of the design region (kept zones excluded), geometric from SWEEP_FROM down to
+ * SWEEP_TO. Measured on the bracket of three eyes (docs/generative-design.md §2d): the useful range ends between
+ * 5 and 15 % of the design region, the series stops by itself once a step is no longer one piece.
+ */
+export const SWEEP_FROM = 0.45;
+export const SWEEP_TO = 0.03;
+export const SWEEP_STEPS = 8;
+/** design iterations per step (the first step: SWEEP_FIRST_ITER); 25 was too few on the cantilever (−22 % stiffness
+ *  against an independent run), 40 was better than an independent run of 100 (tests/gensweep.test.ts) */
+export const SWEEP_ITER = 40;
+export const SWEEP_FIRST_ITER = 80;
+/** coarse grid of the series: this share of the voxels of a normal run */
+export const SWEEP_COARSE = 1 / 3;
+/**
+ * The series' safety factor is an estimate from the peak centre stress of the coarse model; the strength check of
+ * the exact shape found 0.78–0.90 × the estimate (3 steps of the bracket), so the estimate is shown × 0.85.
+ */
+export const SWEEP_SF_FACTOR = 0.85;
+
+export function sweepFractions(n = SWEEP_STEPS, from = SWEEP_FROM, to = SWEEP_TO): number[] {
+  if (n <= 1) return [from];
+  const q = Math.pow(to / from, 1 / (n - 1));
+  return Array.from({ length: n }, (_, i) => from * Math.pow(q, i));
+}
+
+/** the distinct compression ratios r of a list of materials (peak stresses of the series are kept for each) */
+export function sweepRatios(ratios: number[]): number[] {
+  return [...new Set(ratios.map((r) => Math.round(r * 1000) / 1000))].sort((a, b) => a - b);
+}
+
+/**
+ * Estimated safety factor of a series step for a material: SWEEP_SF_FACTOR · σ_allow / peak, the peak of the
+ * stored ratio nearest to the material's (null without a peak).
+ */
+export function sweepSF(peak: number[] | undefined, ratios: number[], allow: number, ratio: number): number | null {
+  if (!peak?.length || !ratios.length) return null;
+  let k = 0;
+  ratios.forEach((r, j) => { if (Math.abs(r - ratio) < Math.abs(ratios[k] - ratio)) k = j; });
+  const p = peak[Math.min(k, peak.length - 1)];
+  return p > 0 ? (SWEEP_SF_FACTOR * allow) / p : null;
+}
+
+/** estimated time of a series of n steps on the coarse grid (same rate model as estimateSeconds) */
+export function estimateSweep(voxels: number, n = SWEEP_STEPS, rate = GEN_RATE0): number {
+  const vox = voxels * SWEEP_COARSE;
+  return estimateSeconds(vox, SWEEP_FIRST_ITER, 'stiff', rate) + (n - 1) * estimateSeconds(vox, SWEEP_ITER, 'stiff', rate);
 }

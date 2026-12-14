@@ -56,6 +56,7 @@ await page.locator('.gd-res input[type=range]').evaluate((el) => {
   el.dispatchEvent(new Event('input', { bubbles: true }));
 });
 // goal "Masse vorgeben": a budget of 25 % of the full design space, two proposals
+await page.locator('[data-gen-targeted] > summary').click();
 await page.locator('[data-gd-mode="stiff"]').click();
 const full = +(await page.locator('[data-gen-full-mass]').getAttribute('data-gen-full-mass'));
 res.budget = Math.round(full * 0.25 * 10) / 10;
