@@ -146,28 +146,33 @@ Rechnung wäre irreführend. Gespeicherte Materiallisten älterer Versionen werd
 ### Drei Programme: Festigkeit prüfen / Topologieoptimierung / Generatives Design
 
 Beim Öffnen wählst du das Programm (Startbildschirm; direkt per `?app=check`, `?app=topo` oder `?app=gen`;
-das ältere `?app=gd` öffnet die Topologieoptimierung). Alle sind gleich aufgebaut – 1 Modell, 2 Material,
-3 Halterungen, 4 Lasten – und behalten das geladene Teil, wenn du über den Programm-Knopf oben links wechselst.
+das ältere `?app=gd` öffnet die Topologieoptimierung). Festigkeit prüfen und Topologieoptimierung sind gleich
+aufgebaut – 1 Modell, 2 Material, 3 Halterungen, 4 Lasten –, das Generative Design beginnt mit den Anschlüssen
+(siehe unten). Alle behalten das geladene Teil, wenn du über den Programm-Knopf oben links wechselst.
 
 - **Festigkeit prüfen** (Petrol/Blau): 5 Berechnen → Ergebnis mit Spannungen, Verformung, Sicherheit.
 - **Topologieoptimierung** (Essential Gold, Advanced Rost) – entfernt nur Material, der Bauraum ist das Teil:
   5 Erhalten & Freihalten, 6 Ziel & Berechnen (möglichst steif / möglichst leicht; Advanced zusätzlich Auflösung, Stegdicke,
   Symmetrie, Lastfall-Gewichte) → eine optimierte Form. Methode: `docs/topology-optimization.md`.
-- **Generatives Design** (Essential Rosa, Advanced Lila) – erzeugt neue Formen, **auch ganz ohne Ausgangsteil**:
-  „Neu von Null beginnen“ legt nur **Anschlüsse** fest (Schraubenaugen/Zapfen, Auflageplatten, importierte
-  Anschlussstücke; Position und Maße per Zahl), Halterungen und Lasten kommen auf deren Flächen. Bauraum:
-  automatisch Box um die Anschlüsse + 15 mm oder eigene Grenzen oder ein importierter Körper; die Anschlüsse
-  bleiben voll, vor Halterungs- und Lastflächen bleibt ein Freiraum (Bohrungen wachsen nicht zu). Alternativ
-  ein vorhandenes Teil als Bauraum. 5 Bauraum & Zonen, 6 Ziel & Grenzen, 7 Variation & Berechnen
-  → Galerie mehrerer Vorschläge mit nachgerechneter Masse und Sicherheit. Essential: 3–6 Vorschläge, der
-  Materialanteil (15–50 %) bzw. das Sicherheitsziel (1,5–3) wird gleichmäßig verteilt; Advanced: eigene
-  Wertelisten, zweite Stegdicke, mehrere Materialien, **Vielfalt** (1–4 Vorschläge je Wert mit eigenem
-  Zufalls-Startfeld, Lastfall-Gewichten, Symmetrie und Bauraum aus einem Latin-Hypercube; spätere Vorschläge
-  werden von früheren weggedrückt). Die Galerie fasst gleiche Formen (IoU ≥ 0,8 der Voxel mit ρ̄ ≥ 0,5) zu
-  Gruppen zusammen und zeigt je Gruppe einen Vertreter („+n ähnliche“). **Erkunden:** Filter (Mindest-SF,
-  nur Pareto-Front), Vergleich von bis zu 3 Vorschlägen nebeneinander, „Von hier weiter“ (neuer Vorschlag
-  mit anderem Wert, startet von dieser Form), „Fein nachrechnen“ und **erst grob, dann fein** (alle grob,
-  die Besten je Gruppe fein) mit Zeitschätzung vorab. Stand, Messwerte und Plan: `docs/generative-design.md`.
+- **Generatives Design** (Essential Rosa, Advanced Lila) – erzeugt neue Formen, standardmäßig **von Null**:
+  1 **Anschlüsse** (Schraubenaugen/Zapfen, Auflageplatten; Position und Maße per Zahl – oder eine Datei
+  importieren und auswählen, welche Objekte übernommen werden, die anderen werden gelöscht; mindestens ein
+  Anschluss), 2 Halterungen und 3 Lasten auf deren Flächen (Last-Werkzeuge Fläche · Kreis · Punkt · Pinsel),
+  4 **Bauraum & Freiraum** (Box um die Anschlüsse + Rand oder eigene Grenzen; Freiraum-Boxen/-Zylinder und vor
+  Halterungs- und Lastflächen, damit Bohrungen frei bleiben; eigene Körper als Bauraum oder Freiraum nur in
+  Advanced), 5 **Ziel & Material**: „Stärke vorgeben“ (Sicherheitsfaktor – so wenig Material wie möglich)
+  oder „Masse vorgeben“ (Gramm – so steif wie möglich mit dieser Masse; erreicht auf wenige Prozent genau),
+  6 **Vorschläge & Berechnen** → Galerie mit nachgerechneter Masse und Sicherheit. Alternativ ein ganzes
+  vorhandenes Teil als Bauraum. Essential: 3–6 Vorschläge mit demselben Ziel aus verschiedenen Startformen;
+  Advanced: zweite Stegdicke, mehrere Materialien, **Vielfalt** (Zufalls-Startfeld, Lastfall-Gewichte,
+  Symmetrie, Bauraum aus einem Latin-Hypercube; spätere Vorschläge werden von früheren weggedrückt). Die
+  Galerie fasst gleiche Formen (IoU ≥ 0,8 der Voxel mit ρ̄ ≥ 0,5) zu Gruppen zusammen und zeigt je Gruppe einen
+  Vertreter („+n ähnliche“). **Erkunden:** Filter (Mindest-SF, nur Pareto-Front), Vergleich von bis zu 3
+  Vorschlägen nebeneinander, „Von hier weiter“ (neuer Vorschlag mit anderem Ziel, startet von dieser Form),
+  „Fein nachrechnen“ und **erst grob, dann fein** mit Zeitschätzung vorab. Stand, Messwerte und Plan:
+  `docs/generative-design.md`.
+- **Zahlenfelder** nehmen freie Eingaben an (leer, Minus, Komma); übernommen wird bei Enter oder beim
+  Verlassen des Felds, Unsinn springt auf den alten Wert zurück, ↑/↓ ändern schrittweise.
 - **Formen in einem Stück** (beide Design-Programme): „Möglichst leicht“ rechnet mit der robusten
   Formulierung (Wang, Lazarov & Sigmund 2011) – Steifigkeit und Spannungen einer etwas dünneren Version jeder
   Form –, damit keine Haarverbindungen entstehen, die nur im Rechenmodell halten. Lose Stücke werden entfernt;
@@ -233,7 +238,8 @@ node e2e/apps.mjs http://localhost:4173/ /tmp       # drei Programme, Farben, Br
 node e2e/topo.mjs http://localhost:4173/ /tmp       # Topologieoptimierung + Nachrechnen (einige Minuten)
 node e2e/gen.mjs http://localhost:4173/ /tmp        # Generatives Design, Galerie, Projekt (ca. 10 min)
 node e2e/genexplore.mjs http://localhost:4173/ /tmp # Vielfalt, Gruppen, Filter, Vergleich, Von hier weiter, Überhang, Projekt v4
-node e2e/genscratch.mjs http://localhost:4173/ /tmp # Generatives Design von Null: Anschlüsse, Bauraum-Box, Studie, Projekt; Topo ohne Bauraum
+node e2e/genscratch.mjs http://localhost:4173/ /tmp # Generatives Design von Null: Anschlüsse, Bauraum-Box, Massenvorgabe, Studie, Projekt; Topo ohne Bauraum
+node e2e/genflow.mjs http://localhost:4173/ /tmp    # Ablauf Generatives Design: Zahlenfelder, Objektauswahl beim Import, Werkzeuge, Ziel
 ```
 
 Deployment: GitHub Actions (`.github/workflows/ci.yml`) testet jeden Push und veröffentlicht den
