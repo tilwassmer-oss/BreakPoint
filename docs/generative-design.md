@@ -412,7 +412,7 @@ Not planned for now: neural generative models and GPU computation (WebGPU).
 | `tests/topooverhang.test.ts` | Overhang filter forward, finite differences for 3 directions and through the whole chain, cantilever. |
 | `tests/project.test.ts` | Project v4 round trip with all generative parameters; migration of v3 files. |
 | `tests/genscratch.test.ts` | Connector meshes (closed, analytic volume), overlap, migration; bracket from nothing: bores free, connectors kept, connected, volume; without free space the bores fill; exact result, carry-over and normal analysis (SF). |
-| `tests/genrobust.test.ts` | Robust gradients (finite differences: eroded compliance, blueprint volume), cantilever with and without, `solidPieces` (islands, bridges, keep and keep-free cells), the analysis refusing a load on a loose piece, bracket from nothing in mode B: one piece in the optimiser and the exact mesh, check without loose pieces and SF ≥ 0.9 × target. |
+| `tests/genrobust.test.ts` | Robust gradients (finite differences: eroded compliance, blueprint volume), cantilever with and without, `solidPieces` (islands, bridges, keep and keep-free cells), the analysis refusing a load on a loose piece, bracket from nothing in mode B: one piece in the optimiser and the exact mesh, check without loose pieces and SF ≥ 0.9 × target (12 000 voxels: SF 6.57, 13.0 g). |
 | `e2e/apps.mjs` | Three start cards, steps and colours per program, Essential count / Advanced lists, bridges, `?app=gd`. |
 | `e2e/gen.mjs` | Advanced study of two variants, gallery, open a proposal and back, project round trip opened from the check. |
 | `e2e/genexplore.mjs` | Diversity 3 with coarse-then-fine and overhang filter, groups, filters, compare, "Von hier weiter", overhang row, project v4 round trip. |

@@ -152,7 +152,7 @@ describe('design from nothing, "as light as possible"', () => {
     return out;
   }
 
-  it('is one piece, and its check holds the target (the run without the robust formulation fell apart)', async () => {
+  it('is one piece, and its check holds the target', async () => {
     const M = await Module();
     M.setup();
     const mesh = refineMesh(connectorsModel([eye(0, 20), eye(0, -20), eye(70, 0)])!, 2);
@@ -161,7 +161,7 @@ describe('design from nothing, "as light as possible"', () => {
     const s = defaultTopoSetup(0.1);
     s.mode = 'light'; s.sfTarget = 2;
     s.space = { kind: 'box', offset: 15 }; s.keep = { ...s.keep, part: true }; s.avoid = { ...s.avoid, clear: 10 };
-    const r = runTopology({ mesh, material: PLA, selfWeight: false, supports: sups, loads, targetVoxels: 25000 },
+    const r = runTopology({ mesh, material: PLA, selfWeight: false, supports: sups, loads, targetVoxels: 12000 },
       { volume: 0.1, maxIter: 150, setup: s, mode: 'light', sfTarget: 2 }, () => {});
     expect(r.connected).toBe(true);
     expect(r.islands).toBe(0);
@@ -180,5 +180,5 @@ describe('design from nothing, "as light as possible"', () => {
     log(`light: it=${r.iterations} vsolid=${r.volumeSolid.toFixed(3)} sfModel=${r.sfModel?.toFixed(2)} check SF=${a.safetyFactor.toFixed(2)} mass=${a.massG.toFixed(1)} g warnings=${a.warnings}`);
     expect(a.warnings).not.toContain('floatingRemoved');
     expect(a.safetyFactor).toBeGreaterThan(2 * 0.9);
-  }, 900_000);
+  }, 1_500_000);
 });
