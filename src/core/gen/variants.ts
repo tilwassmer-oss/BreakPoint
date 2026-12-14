@@ -282,8 +282,19 @@ export function sweepSF(peak: number[] | undefined, ratios: number[], allow: num
   return p > 0 ? (SWEEP_SF_FACTOR * allow) / p : null;
 }
 
-/** estimated time of a series of n steps on the coarse grid (same rate model as estimateSeconds) */
-export function estimateSweep(voxels: number, n = SWEEP_STEPS, rate = GEN_RATE0): number {
-  const vox = voxels * SWEEP_COARSE;
-  return estimateSeconds(vox, SWEEP_FIRST_ITER, 'stiff', rate) + (n - 1) * estimateSeconds(vox, SWEEP_ITER, 'stiff', rate);
+/**
+ * The steps of a series split into k interleaved chains (k = 2: steps 0, 2, 4, … and 1, 3, 5, …), each computed in
+ * its own worker from much to little material. Each chain continues from its own previous step (twice the volume
+ * jump); measured on the three-eye bracket: stiffness per step within 3.5 % of the single chain, still monotone,
+ * 1.7× faster on four cores (docs/generative-design.md §2d).
+ */
+export function sweepChains(n: number, k: number): number[][] {
+  const c = Math.max(1, Math.min(k, n));
+  return Array.from({ length: c }, (_, j) => Array.from({ length: n }, (_, i) => i).filter((i) => i % c === j));
+}
+
+/** estimated time of a series of n steps on the coarse grid in k parallel chains: the longest chain (same rate model as estimateSeconds) */
+export function estimateSweep(voxels: number, n = SWEEP_STEPS, rate = GEN_RATE0, k = 1): number {
+  const vox = voxels * SWEEP_COARSE, m = Math.ceil(n / Math.max(1, Math.min(k, n)));
+  return estimateSeconds(vox, SWEEP_FIRST_ITER, 'stiff', rate) + (m - 1) * estimateSeconds(vox, SWEEP_ITER, 'stiff', rate);
 }

@@ -17,7 +17,10 @@ const errors = [];
 page.on('pageerror', (e) => errors.push(String(e)));
 page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
 page.on('dialog', (d) => d.accept());
-await page.goto(new URL('?app=gen', url).href);
+// extra query parameters of the given url are kept (e.g. ?threads=1 to compare)
+const extra = new URL(url).searchParams.toString();
+const at = (app) => new URL(`?app=${app}` + (extra ? '&' + extra : ''), url).href;
+await page.goto(at('gen'));
 const res = {};
 await page.locator('[data-conn-example]').click();
 await page.waitForTimeout(600);
@@ -123,7 +126,7 @@ await page.locator('[data-sweep-panel] .back').first().click();
 // project round trip: the series comes back as a series
 const [dl] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Projekt speichern' }).first().click()]);
 const file = await dl.path();
-await page.goto(new URL('?app=check', url).href);
+await page.goto(at('check'));
 await page.locator('input[type=file]').first().setInputFiles({ name: 'sweep.breakpoint', mimeType: 'application/octet-stream', buffer: require('node:fs').readFileSync(file) });
 await page.waitForTimeout(1500);
 res.reopenSteps = 0;

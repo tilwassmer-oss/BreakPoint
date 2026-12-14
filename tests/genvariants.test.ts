@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { dequantize, paretoFront, quantize, GEN_MAX, genCount, genVariants, fineCandidates, continueFrom, sweepFractions, sweepRatios, sweepSF, estimateSweep, SWEEP_FROM, SWEEP_TO, SWEEP_SF_FACTOR } from '../src/core/gen/variants';
+import { dequantize, paretoFront, quantize, GEN_MAX, genCount, genVariants, fineCandidates, continueFrom, sweepFractions, sweepRatios, sweepSF, estimateSweep, sweepChains, SWEEP_FROM, SWEEP_TO, SWEEP_SF_FACTOR } from '../src/core/gen/variants';
 
 describe('Generative design: variants, Pareto front, stored densities', () => {
   it('combines values × rMin × material, at most GEN_MAX', () => {
@@ -65,6 +65,20 @@ describe('Generative design: variants, Pareto front, stored densities', () => {
     expect(sweepSF(undefined, [1], 40, 1)).toBeNull();
     expect(sweepSF([0], [1], 40, 1)).toBeNull();
     expect(estimateSweep(30000, 8)).toBeGreaterThan(estimateSweep(30000, 4));
+    // two parallel chains: the time of the longer chain (4 of 8 steps) = one chain of 4 steps
+    expect(estimateSweep(30000, 8, undefined, 2)).toBeCloseTo(estimateSweep(30000, 4), 9);
+    expect(estimateSweep(30000, 7, undefined, 2)).toBeCloseTo(estimateSweep(30000, 4), 9);
+  });
+
+  it('volume series in parallel chains: interleaved, every step once, from much to little material in each', () => {
+    expect(sweepChains(8, 2)).toEqual([[0, 2, 4, 6], [1, 3, 5, 7]]);
+    expect(sweepChains(5, 1)).toEqual([[0, 1, 2, 3, 4]]);
+    expect(sweepChains(2, 4)).toEqual([[0], [1]]);
+    for (const [n, k] of [[8, 3], [7, 2], [1, 2]]) {
+      const c = sweepChains(n, k);
+      expect(c.flat().sort((a, b) => a - b)).toEqual(Array.from({ length: n }, (_, i) => i));
+      for (const ch of c) expect(ch).toEqual([...ch].sort((a, b) => a - b));
+    }
   });
 
   it('the coarse-then-fine round leaves the steps of a series alone (the user picks one), fine reruns of them count', () => {

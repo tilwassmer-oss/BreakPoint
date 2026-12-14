@@ -15,7 +15,10 @@ const errors = [];
 page.on('pageerror', (e) => errors.push(String(e)));
 page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
 page.on('dialog', (d) => d.accept());
-await page.goto(new URL('?app=gen', url).href);
+// extra query parameters of the given url are kept (e.g. ?lanes=1 to compare)
+const extra = new URL(url).searchParams.toString();
+const at = (app) => new URL(`?app=${app}` + (extra ? '&' + extra : ''), url).href;
+await page.goto(at('gen'));
 await page.getByRole('button', { name: 'Advanced' }).click();
 // the generative design starts from nothing; this test uses a whole part as the design space
 await page.locator('[data-conn-leave]').click();
@@ -131,7 +134,7 @@ await page.locator('.study-panel .back').first().click();
 // project v4 round trip: parameters and proposals come back
 const [dl] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Projekt speichern' }).first().click()]);
 const file = await dl.path();
-await page.goto(new URL('?app=check', url).href);
+await page.goto(at('check'));
 await page.locator('input[type=file]').first().setInputFiles({ name: 'bracket.breakpoint', mimeType: 'application/octet-stream', buffer: require('node:fs').readFileSync(file) });
 await page.waitForTimeout(1500);
 res.openedIn = await page.locator('[data-app-pill]').getAttribute('data-app-pill');

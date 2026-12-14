@@ -10,7 +10,7 @@ import { make3mf } from '../core/topo/threemf';
 import {
   dequantize, paretoFront, quantize, genCount, genVariants, continueFrom, estimateStudy, fineCandidates, measuredRate,
   GEN_COARSE, GEN_FINE_ITER, GEN_FINE_MAX, GEN_NOISE, GEN_RATE0, type GenDiversity, type GenParams, type VariantParams,
-  estimateSweep, sweepFractions, sweepRatios, SWEEP_COARSE, SWEEP_FIRST_ITER, SWEEP_ITER, SWEEP_STEPS,
+  estimateSweep, sweepChains, sweepFractions, sweepRatios, SWEEP_COARSE, SWEEP_FIRST_ITER, SWEEP_ITER, SWEEP_STEPS,
 } from '../core/gen/variants';
 import { clusterByIoU, iouMatrix, IOU_SAME, paretoOrder } from '../core/gen/cluster';
 import type { DensityField } from '../core/topo/start';
@@ -197,6 +197,14 @@ let nextId = 1;
 
 /** ?wasm=0 keeps the JS element kernels (to compare with the WebAssembly SIMD kernels) */
 const WASM = typeof location === 'undefined' || new URLSearchParams(location.search).get('wasm') !== '0';
+/** processor cores the browser reports (at most 8, as the worker's pool) */
+const cores = () => Math.min(8, Math.max(1, (typeof navigator !== 'undefined' && navigator.hardwareConcurrency) || 1));
+/** ?lanes=1: volume series and variant studies in one worker (to compare with the parallel ones) */
+const ONE_LANE = typeof location !== 'undefined' && new URLSearchParams(location.search).get('lanes') === '1';
+/** parallel chains of a volume series: two from two cores on (?threads=1 keeps one chain) */
+const sweepChainCount = () => (!ONE_LANE && (THREADS ?? cores()) >= 2 ? 2 : 1);
+/** proposals of a variant study computed side by side: two from four cores on (one lane keeps the pool busy enough below) */
+const studyLaneCount = () => (!ONE_LANE && (THREADS ?? cores()) >= 4 ? 2 : 1);
 /** ?threads=N limits the solver threads (e.g. 1 to compare with the single-threaded solver) */
 const THREADS = (() => {
   const n = Number(new URLSearchParams(typeof location === 'undefined' ? '' : location.search).get('threads'));
@@ -1522,28 +1530,45 @@ export function App() {
   }
 
   /** one optimisation in a worker, shown in the running window; rejects with the message 'cancel' when cancelled */
-  function topoRun(input: AnalysisInput, topo: TopoOptions): Promise<TopologyResult & { threads?: number }> {
-    runInput.current = input;
-    runTopo.current = topo;
-    setRunning({ stage: 'voxelize', fraction: 0 });
+  /**
+   * lane: one of several optimisations running side by side (variant study): its stop goes into `stops`, it gets
+   * `threads` solver threads, and its progress is shown only while `shown()` says so
+   */
+  type Lane = { stops: Set<() => void>; threads: number; shown: () => boolean };
+  function topoRun(input: AnalysisInput, topo: TopoOptions, lane?: Lane): Promise<TopologyResult & { threads?: number }> {
+    if (!lane || lane.shown()) {
+      runInput.current = input;
+      runTopo.current = topo;
+      setRunning({ stage: 'voxelize', fraction: 0 });
+    }
     return new Promise((resolve, reject) => {
       const w = new Worker(new URL('../worker/analysis.worker.ts', import.meta.url), { type: 'module' });
-      worker.current = w;
+      if (!lane) worker.current = w;
+      const stopIt = () => { end(); reject(new Error('cancel')); };
       const end = () => {
         w.terminate();
         if (worker.current === w) worker.current = null;
-        topoStop.current = null;
+        if (lane) lane.stops.delete(stopIt);
+        else topoStop.current = null;
       };
-      topoStop.current = () => { end(); reject(new Error('cancel')); };
+      if (lane) lane.stops.add(stopIt);
+      else topoStop.current = stopIt;
       w.onmessage = (e: MessageEvent<WorkerOut>) => {
         const msg = e.data;
-        if (msg.type === 'progress') { setRunning({ stage: msg.stage, fraction: msg.fraction, info: msg.info }); return; }
+        if (msg.type === 'progress') {
+          if (!lane || lane.shown()) {
+            runInput.current = input;
+            runTopo.current = topo;
+            setRunning({ stage: msg.stage, fraction: msg.fraction, info: msg.info });
+          }
+          return;
+        }
         end();
         if (msg.type === 'topoDone') resolve(msg.result);
         else if (msg.type === 'error') reject(new Error(msg.code === 'generic' ? t('error.generic', { msg: msg.message }) : t(`error.${msg.code}` as Key)));
       };
       w.onerror = (e) => { end(); reject(new Error(t('error.generic', { msg: e.message }))); };
-      w.postMessage({ type: 'topo', input, topo, threads: THREADS, wasm: WASM } satisfies WorkerIn);
+      w.postMessage({ type: 'topo', input, topo, threads: lane ? lane.threads : THREADS, wasm: WASM } satisfies WorkerIn);
     });
   }
 
@@ -1641,7 +1666,22 @@ export function App() {
       setStudy(st);
       continue;
     }
-    for (let k = 0; k < todo.length && !studyAbort.current; k++) {
+    // independent proposals run side by side (the solver threads split between the lanes); one that starts from an
+    // earlier proposal or keeps away from the earlier ones of its combination waits for them (same results as in a row)
+    const lanes = Math.min(studyLaneCount(), todo.length);
+    const stops = new Set<() => void>();
+    topoStop.current = () => { for (const f of [...stops]) f(); };
+    const active = new Map<number, Promise<void>>();
+    const shownOf = (i: number) => () => !active.size || Math.min(...active.keys()) === i;
+    const sameCombo = (a: VariantParams, b: VariantParams) => a.mode === b.mode && a.value === b.value && a.massG === b.massG && a.rMin === b.rMin && a.material === b.material;
+    const ready = (k: number) => {
+      const p = st.variants[todo[k]].params;
+      const open = (j: number) => st.variants[j].state === 'queued' || st.variants[j].state === 'running';
+      if (p.from != null && open(p.from)) return false;
+      if (p.similar) for (let q = 0; q < k; q++) if (open(todo[q]) && sameCombo(st.variants[todo[q]].params, p)) return false;
+      return true;
+    };
+    const runOne = async (k: number): Promise<void> => {
       const i = todo[k], p = st.variants[i].params;
       const mat = materials.find((m) => m.id === p.material) ?? material;
       const ds: TopoSetup = {
@@ -1651,7 +1691,7 @@ export function App() {
         ...(p.overhang ? { overhang: p.overhang } : {}),
       };
       const base = buildInput(undefined, { ...bc, material: mat });
-      if (!base) { stop = true; break; }
+      if (!base) { stop = true; return; }
       const job = topoJob(base, ds);
       const input: AnalysisInput = p.coarse ? { ...job.input, targetVoxels: Math.round((job.input.targetVoxels ?? 25_000) * GEN_COARSE) } : job.input;
       // a start from an earlier shape needs fewer iterations
@@ -1659,20 +1699,21 @@ export function App() {
       if (p.symmetry) topo.symmetryFit = true;
       if (p.mode === 'stiff' && p.massG !== undefined) topo.massG = p.massG;
       put(i, { state: 'running' });
-      setStudyNote(t('gen.note', { i: k + 1, n: todo.length }));
+      const lane: Lane = { stops, threads: Math.max(1, Math.floor((THREADS ?? cores()) / lanes)), shown: shownOf(i) };
+      if (lane.shown()) setStudyNote(t('gen.note', { i: k + 1, n: todo.length }));
       let res: TopologyResult;
       try {
-        res = await topoRun(input, topo);
+        res = await topoRun(input, topo, lane);
       } catch (e) {
-        if ((e as Error).message === 'cancel') { put(i, { state: 'queued' }); stop = true; break; }
+        if ((e as Error).message === 'cancel') { put(i, { state: 'queued' }); stop = true; return; }
         put(i, { state: 'failed' });
-        continue;
+        return;
       }
       // the time model learns this computer's speed (moving average)
       const rate = measuredRate(res.seconds, res.voxels, res.iterations, res.mode);
       if (Number.isFinite(rate) && rate > 0) persist('printcheck.genRate', genRate() === GEN_RATE0 ? rate : 0.7 * genRate() + 0.3 * rate);
-      setStudyNote(t('gen.noteCheck', { i: k + 1, n: todo.length }));
-      const ck = await checkRun(res, bc, mat);
+      if (lane.shown()) setStudyNote(t('gen.noteCheck', { i: k + 1, n: todo.length }));
+      const ck = await checkRun(res, bc, mat, stops);
       const broken = ck === 'broken';
       const sf = broken ? null : ck;
       const run: DesignRun = { res, ...keys, volume: p.massG !== undefined && ds.mode === 'stiff' ? res.target : ds.volume, mode: ds.mode, sfTarget: ds.sfTarget, check: checkState(ck) };
@@ -1681,7 +1722,23 @@ export function App() {
         stiff: res.compliance > 0 ? res.compliance0 / res.compliance : 0, sf: sf ?? null, ...(broken ? { broken: true } : {}), iterations: res.iterations, seconds: res.seconds,
         ...(res.hints.length ? { hints: res.hints } : {}),
       });
+    };
+    const started = new Set<number>();
+    setRunning({ stage: 'voxelize', fraction: 0 });
+    while (!stop && !studyAbort.current) {
+      let k = -1;
+      if (active.size < lanes) k = todo.findIndex((_, q) => !started.has(q) && ready(q));
+      if (k >= 0) {
+        started.add(k);
+        const i = todo[k];
+        active.set(i, runOne(k).finally(() => active.delete(i)));
+        continue;
+      }
+      if (!active.size) break;
+      await Promise.race(active.values());
     }
+    await Promise.all(active.values());
+    topoStop.current = null;
     if (stop || studyAbort.current) break;
     }
     setRunning(null);
@@ -1722,42 +1779,60 @@ export function App() {
     setRunning({ stage: 'voxelize', fraction: 0 });
     studyAbort.current = false;
     let err: string | null = null;
+    // interleaved chains in parallel workers (the solver threads split between them): the coarse grid keeps few
+    // threads busy, two chains use the cores better (sweepChains)
+    const chains = sweepChains(fr.length, sweepChainCount());
+    const perChain = Math.max(1, Math.floor((THREADS ?? cores()) / chains.length));
+    const frac = chains.map(() => 0);
+    const workers: Worker[] = [];
     await new Promise<void>((resolve) => {
-      const w = new Worker(new URL('../worker/analysis.worker.ts', import.meta.url), { type: 'module' });
-      worker.current = w;
-      const end = () => {
-        w.terminate();
-        if (worker.current === w) worker.current = null;
-        topoStop.current = null;
-        resolve();
-      };
-      topoStop.current = end;
-      w.onmessage = (e: MessageEvent<WorkerOut>) => {
-        const msg = e.data;
-        if (msg.type === 'progress') { setRunning({ stage: msg.stage, fraction: msg.fraction, info: msg.info }); return; }
-        if (msg.type === 'sweepStep') {
-          const res = msg.result;
-          const broken = res.connected === false;
-          const card: GenVariant = {
-            params: { mode: 'stiff', value: res.target, rMin: null, material: material.id, coarse: true, sweep: msg.index },
-            materialName: matName(material), state: 'done',
-            run: { res, ...keys, volume: res.target, mode: 'stiff', sfTarget: dsetup.sfTarget, ...(broken ? { check: { state: 'broken' as const } } : {}) },
-            thumb: renderThumbnail(res.surface), massG: (res.domainMassG ?? res.massG) * res.volumeSolid,
-            stiff: res.compliance > 0 ? res.compliance0 / res.compliance : 0, sf: null, ...(broken ? { broken: true } : {}),
-            iterations: res.iterations, seconds: res.seconds, ...(res.stressPeak ? { peak: res.stressPeak } : {}),
-            ...(res.hints.length ? { hints: res.hints } : {}),
-          };
-          st = { ...st, variants: [...st.variants, card] };
-          setStudy(st);
-          if (msg.index === 0) setStudySel(0);
-          return;
-        }
-        if (msg.type === 'error') err = msg.code === 'generic' ? t('error.generic', { msg: msg.message }) : t(`error.${msg.code}` as Key);
-        end();
-      };
-      w.onerror = (e) => { err = t('error.generic', { msg: e.message }); end(); };
-      w.postMessage({ type: 'sweep', input, topo: job.topo, threads: THREADS, wasm: WASM,
-        sweep: { volumes: fr, relative: true, stopWhenBroken: true, maxIter: SWEEP_ITER, firstIter: SWEEP_FIRST_ITER, ratios } } satisfies WorkerIn);
+      let open = chains.length;
+      const stopAll = () => { for (const w of workers) w.terminate(); open = 0; topoStop.current = null; resolve(); };
+      topoStop.current = stopAll;
+      chains.forEach((idx, c) => {
+        const w = new Worker(new URL('../worker/analysis.worker.ts', import.meta.url), { type: 'module' });
+        workers.push(w);
+        if (c === 0) worker.current = w;
+        let closed = false;
+        const end = () => {
+          if (closed) return;
+          closed = true;
+          w.terminate();
+          if (worker.current === w) worker.current = null;
+          if (--open <= 0) { topoStop.current = null; resolve(); }
+        };
+        w.onmessage = (e: MessageEvent<WorkerOut>) => {
+          const msg = e.data;
+          if (msg.type === 'progress') {
+            frac[c] = msg.fraction;
+            const all = chains.reduce((a, ix, j) => a + frac[j] * ix.length, 0) / fr.length;
+            setRunning({ stage: msg.stage, fraction: all, info: msg.info });
+            return;
+          }
+          if (msg.type === 'sweepStep') {
+            const res = msg.result, index = idx[msg.index];
+            const broken = res.connected === false;
+            const card: GenVariant = {
+              params: { mode: 'stiff', value: res.target, rMin: null, material: material.id, coarse: true, sweep: index },
+              materialName: matName(material), state: 'done',
+              run: { res, ...keys, volume: res.target, mode: 'stiff', sfTarget: dsetup.sfTarget, ...(broken ? { check: { state: 'broken' as const } } : {}) },
+              thumb: renderThumbnail(res.surface), massG: (res.domainMassG ?? res.massG) * res.volumeSolid,
+              stiff: res.compliance > 0 ? res.compliance0 / res.compliance : 0, sf: null, ...(broken ? { broken: true } : {}),
+              iterations: res.iterations, seconds: res.seconds, ...(res.stressPeak ? { peak: res.stressPeak } : {}),
+              ...(res.hints.length ? { hints: res.hints } : {}),
+            };
+            st = { ...st, variants: [...st.variants, card] };
+            setStudy(st);
+            if (index === 0) setStudySel(st.variants.length - 1);
+            return;
+          }
+          if (msg.type === 'error') err = msg.code === 'generic' ? t('error.generic', { msg: msg.message }) : t(`error.${msg.code}` as Key);
+          end();
+        };
+        w.onerror = (e) => { err = t('error.generic', { msg: e.message }); end(); };
+        w.postMessage({ type: 'sweep', input, topo: job.topo, threads: perChain, wasm: WASM,
+          sweep: { volumes: idx.map((i) => fr[i]), relative: true, stopWhenBroken: true, maxIter: SWEEP_ITER, firstIter: SWEEP_FIRST_ITER, ratios } } satisfies WorkerIn);
+      });
     });
     setRunning(null);
     runTopo.current = null;
@@ -1883,7 +1958,7 @@ export function App() {
    * centre stresses on the coarser grid. Resolves null when the check is not possible, undefined when stopped, and
    * 'broken' when the shape is not one piece that joins supports and loads (no safety factor is meaningful then).
    */
-  function checkRun(res: TopologyResult, bc: { mesh: TriMesh; supports: Support[]; loads: LoadRegion[] }, mat?: Material): Promise<number | null | undefined | 'broken'> {
+  function checkRun(res: TopologyResult, bc: { mesh: TriMesh; supports: Support[]; loads: LoadRegion[] }, mat?: Material, stops?: Set<() => void>): Promise<number | null | undefined | 'broken'> {
     return new Promise((resolve) => {
       if (res.connected === false) { resolve('broken'); return; }
       let tr: ReturnType<typeof transferDesign>;
@@ -1897,17 +1972,24 @@ export function App() {
       const input = buildInput(undefined, { mesh: tr.mesh, supports: tr.sups, loads: tr.lds, h: res.voxelSize / 2, material: mat });
       if (!input) { resolve(null); return; }
       let w: Worker | null = null;
+      const stopIt = () => { w?.terminate(); done(undefined); };
       const done = (v: number | null | undefined | 'broken') => {
-        if (checkWorker.current === w) checkWorker.current = null;
-        checkStop.current = null;
+        if (stops) stops.delete(stopIt);
+        else {
+          if (checkWorker.current === w) checkWorker.current = null;
+          checkStop.current = null;
+        }
         resolve(v);
       };
       // loose pieces in the checked shape (removed by the analysis) or a load on one: the design does not hold together
       w = startWorker({ ...input, buckling: false, nonlinear: null, refine: false }, () => {},
         (r) => done(r.warnings.includes('floatingRemoved') ? 'broken' : r.safetyFactor),
         (_m, code) => done(code === 'loadDisconnected' || code === 'underconstrained' ? 'broken' : null));
-      checkWorker.current = w;
-      checkStop.current = () => { w?.terminate(); done(undefined); };
+      if (stops) stops.add(stopIt);
+      else {
+        checkWorker.current = w;
+        checkStop.current = stopIt;
+      }
     });
   }
 
@@ -2846,7 +2928,7 @@ export function App() {
     const est = estimateStudy(vs, vox, mode === 'fast' ? 150 : 300, genRate(), studyParams.coarseFine ? Math.min(GEN_FINE_MAX, vs.length) : 0);
     return { ...est, n: vs.length, fine: studyParams.coarseFine ? Math.min(GEN_FINE_MAX, vs.length) : 0 };
   })();
-  const sweepEst = model ? estimateSweep(Math.min(advanced ? voxelTarget : MODE_TARGET[mode], TOPO_MAX_VOXELS), SWEEP_STEPS, genRate()) : 0;
+  const sweepEst = model ? estimateSweep(Math.min(advanced ? voxelTarget : MODE_TARGET[mode], TOPO_MAX_VOXELS), SWEEP_STEPS, genRate(), sweepChainCount()) : 0;
   /** step 5: the volume series; material and goal follow after it (GenSweep) */
   const sweepSec = (
     <section class={`gen-sweep-sec ${model ? '' : 'disabled'}`}>
