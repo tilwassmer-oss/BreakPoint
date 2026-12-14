@@ -4,12 +4,13 @@
  * loop (core/nlkernels.ts), for each phase.
  */
 import { kernelFor } from '../core/fem';
+import { wasmKernelFor } from '../core/wasmkernel';
 import { loopContext, type LoopContext } from '../core/nlkernels';
 import { ACK, CMD, CMD_PAUSE, CMD_STOP, JOB_BASE, LEVEL, OP, PHASE, REM, SEQ, type HelperIn } from './pool';
 
 const ctx = self as unknown as DedicatedWorkerGlobalScope;
 let ctrl: Int32Array;
-const levels = new Map<number, Extract<HelperIn, { type: 'level' }> & { kern: ReturnType<typeof kernelFor> }>();
+const levels = new Map<number, Extract<HelperIn, { type: 'level' }> & { kern: (a: number, b: number) => void }>();
 const jobs = new Map<number, { job: Extract<HelperIn, { type: 'job' }>['job']; ctx: LoopContext; ranges: [number, number][] | null }>();
 
 const ack = () => {
@@ -23,7 +24,14 @@ ctx.onmessage = (e: MessageEvent<HelperIn>) => {
     ctrl = m.ctrl;
     ctx.postMessage({ type: 'ready' });
   } else if (m.type === 'level') {
-    levels.set(m.id, { ...m, kern: kernelFor(m.K1) });
+    // the SIMD kernel on the shared WebAssembly memory if the pool put the level there (else, or if it fails, JS)
+    const wk = m.wasm ? wasmKernelFor(m.K1, 0, m.wasm.mem) : null;
+    const js = kernelFor(m.K1);
+    const o = m.wasm;
+    const kern = wk && o
+      ? (a: number, b: number) => wk.run(o.en, m.w ? o.w : 0, a, b, m.scale, o.x, o.y)
+      : (a: number, b: number) => js(m.en.subarray(a * 8, b * 8), m.w ? m.w.subarray(a, b) : null, b - a, m.scale, m.X, m.Y);
+    levels.set(m.id, { ...m, kern });
     ack();
   } else if (m.type === 'job') {
     jobs.set(m.id, { job: m.job, ctx: loopContext(m.job), ranges: m.ranges });
@@ -57,7 +65,7 @@ function loop(): void {
       const L = levels.get(id);
       if (!L) continue; // this helper has no chunk on that level
       const [a, b] = L.ranges[phase];
-      if (b > a) L.kern(L.en.subarray(a * 8, b * 8), L.w ? L.w.subarray(a, b) : null, b - a, L.scale, L.X, L.Y);
+      if (b > a) L.kern(a, b);
     }
     if (Atomics.sub(ctrl, REM, 1) === 1) Atomics.notify(ctrl, REM);
   }

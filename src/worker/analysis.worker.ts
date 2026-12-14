@@ -5,6 +5,7 @@ import { exactDesign } from '../core/topo/geometry';
 import { TAG_KEEP, TAG_VOID } from '../core/topo/pipeline';
 import { loadManifold } from './manifold';
 import { createPool, ParallelError } from './pool';
+import { setWasmKernel, wasmKernelActive } from '../core/fem';
 
 export type PublicResult = Omit<AnalysisResult, 'fe'> & {
   /** threads the solver ran on (absent in older results) */
@@ -15,11 +16,11 @@ export type PublicResult = Omit<AnalysisResult, 'fe'> & {
 
 /** threads: upper limit for the solver threads (default: the CPU cores, at most 8) */
 export type WorkerIn =
-  | { type: 'run'; input: AnalysisInput; threads?: number; /** return the solver profile */ profile?: boolean }
+  | { type: 'run'; input: AnalysisInput; threads?: number; /** return the solver profile */ profile?: boolean; /** false: JS element kernels only (comparison) */ wasm?: boolean }
   /** generative design: topology optimisation with the same set-up */
-  | { type: 'topo'; input: AnalysisInput; topo: TopoOptions; threads?: number }
+  | { type: 'topo'; input: AnalysisInput; topo: TopoOptions; threads?: number; wasm?: boolean }
   /** generative design, volume series: mode A at each share, every step sent when done (sweepTopology) */
-  | { type: 'sweep'; input: AnalysisInput; topo: TopoOptions; sweep: Omit<SweepOptions, 'onStep' | 'cancelled'>; threads?: number };
+  | { type: 'sweep'; input: AnalysisInput; topo: TopoOptions; sweep: Omit<SweepOptions, 'onStep' | 'cancelled'>; threads?: number; wasm?: boolean };
 export type WorkerOut =
   /** info: all live figures so far (merged), see ProgressInfo; threads: solver threads */
   | { type: 'progress'; stage: string; fraction: number; info?: RunProgressInfo & { threads?: number } }
@@ -35,11 +36,12 @@ ctx.onmessage = async (ev: MessageEvent<WorkerIn>) => {
   const msg = ev.data;
   if (msg.type !== 'run' && msg.type !== 'topo' && msg.type !== 'sweep') return;
   const cores = Math.min(8, Math.max(1, ctx.navigator?.hardwareConcurrency ?? 1));
+  setWasmKernel(msg.wasm !== false);
   // the pool is started before the (synchronous) analysis: helpers need this thread's event loop to start
   const pool = await createPool(Math.min(cores, msg.threads ?? cores));
   try {
     let last = 0, lastStage = '';
-    let info: RunProgressInfo & { threads?: number } = { threads: pool?.threads ?? 1 };
+    let info: RunProgressInfo & { threads?: number; wasm?: boolean } = { threads: pool?.threads ?? 1, wasm: wasmKernelActive() };
     const progress = (stage: string, fraction: number, more?: RunProgressInfo) => {
       if (more) info = { ...info, ...more };
       const now = performance.now();

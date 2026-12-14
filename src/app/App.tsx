@@ -195,6 +195,8 @@ interface BandRun {
 
 let nextId = 1;
 
+/** ?wasm=0 keeps the JS element kernels (to compare with the WebAssembly SIMD kernels) */
+const WASM = typeof location === 'undefined' || new URLSearchParams(location.search).get('wasm') !== '0';
 /** ?threads=N limits the solver threads (e.g. 1 to compare with the single-threaded solver) */
 const THREADS = (() => {
   const n = Number(new URLSearchParams(typeof location === 'undefined' ? '' : location.search).get('threads'));
@@ -1467,7 +1469,7 @@ export function App() {
       w.terminate();
       onError(t('error.generic', { msg: e.message }));
     };
-    w.postMessage({ type: 'run', input, threads: THREADS } satisfies WorkerIn);
+    w.postMessage({ type: 'run', input, threads: THREADS, wasm: WASM } satisfies WorkerIn);
     return w;
   }
 
@@ -1541,7 +1543,7 @@ export function App() {
         else if (msg.type === 'error') reject(new Error(msg.code === 'generic' ? t('error.generic', { msg: msg.message }) : t(`error.${msg.code}` as Key)));
       };
       w.onerror = (e) => { end(); reject(new Error(t('error.generic', { msg: e.message }))); };
-      w.postMessage({ type: 'topo', input, topo, threads: THREADS } satisfies WorkerIn);
+      w.postMessage({ type: 'topo', input, topo, threads: THREADS, wasm: WASM } satisfies WorkerIn);
     });
   }
 
@@ -1754,7 +1756,7 @@ export function App() {
         end();
       };
       w.onerror = (e) => { err = t('error.generic', { msg: e.message }); end(); };
-      w.postMessage({ type: 'sweep', input, topo: job.topo, threads: THREADS,
+      w.postMessage({ type: 'sweep', input, topo: job.topo, threads: THREADS, wasm: WASM,
         sweep: { volumes: fr, relative: true, stopWhenBroken: true, maxIter: SWEEP_ITER, firstIter: SWEEP_FIRST_ITER, ratios } } satisfies WorkerIn);
     });
     setRunning(null);

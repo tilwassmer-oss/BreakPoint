@@ -19,6 +19,7 @@
  *   fallback: WebGPU is not yet available in every browser (Chrome/Edge desktop yes, Firefox/Safari only recently).
  */
 import type { LoopJob, LoopRunner } from './nlkernels';
+import { wasmKelKernel, wasmKernelFor, type WasmKelKernel, type WasmKernel } from './wasmkernel';
 
 export interface Level {
   /** cell dims and edge length */
@@ -223,20 +224,69 @@ export function kernelFor(K1: Float64Array): Kernel {
   return k;
 }
 
-/** y = K_el x: internal elastic forces without supports and without Dirichlet masking. */
-export function elasticForce(L: Level, x: Float64Array, y: Float64Array): void {
+let wasmOn = true;
+/** use the WebAssembly SIMD element kernel where available (default on; off: the JS kernel, for comparisons) */
+export function setWasmKernel(on: boolean): void {
+  wasmOn = on;
+}
+export function wasmKernelActive(): boolean {
+  return wasmOn;
+}
+
+/** a level's arrays in the memory of its WebAssembly kernel: element nodes once, weights, x and y per product */
+interface WasmLevel { k: WasmKernel; en: number; w: number; x: number; y: number; W: Float64Array | null; X: Float64Array; Y: Float64Array }
+const wasmLevels = new WeakMap<Level, WasmLevel | null>();
+
+/** byte layout of a level in kernel memory: en (Int32 × 8 per element), w (Float64 per element), x, y (Float64 per DOF) */
+export function wasmLayout(nEl: number, nDof: number): { en: number; w: number; x: number; y: number; bytes: number } {
+  const en = 0, w = nEl * 32, x = w + nEl * 8, y = x + nDof * 8;
+  return { en, w, x, y, bytes: y + nDof * 8 };
+}
+
+/** below this many elements the JS kernel is used: compiling the module costs more than it saves */
+const WASM_MIN_ELEMENTS = 4000;
+function wasmLevel(L: Level): WasmLevel | null {
+  if (!wasmOn || L.nEl < WASM_MIN_ELEMENTS) return null;
+  let c = wasmLevels.get(L);
+  if (c !== undefined) return c;
+  c = null;
+  const nDof = L.nNodes * 3;
+  const lay = wasmLayout(L.nEl, nDof);
+  const k = wasmKernelFor(L.K1, lay.bytes);
+  if (k) {
+    const buf = k.memory.buffer;
+    new Int32Array(buf, lay.en, L.nEl * 8).set(L.elNodes);
+    c = { k, en: lay.en, w: lay.w, x: lay.x, y: lay.y, W: new Float64Array(buf, lay.w, L.nEl), X: new Float64Array(buf, lay.x, nDof), Y: new Float64Array(buf, lay.y, nDof) };
+  }
+  wasmLevels.set(L, c);
+  return c;
+}
+
+/** y = Σ_e s_e K1 x_e on this thread (y overwritten): the WebAssembly SIMD kernel, else the unrolled JS kernel */
+function elementProduct(L: Level, x: Float64Array, y: Float64Array): void {
+  const c = wasmLevel(L);
+  if (c) {
+    if (L.elW) c.W!.set(L.elW);
+    c.X.set(x);
+    c.Y.fill(0);
+    c.k.run(c.en, L.elW ? c.w : 0, 0, L.nEl, L.scale, c.x, c.y);
+    y.set(c.Y);
+    return;
+  }
   y.fill(0);
   kernelFor(L.K1)(L.elNodes, L.elW, L.nEl, L.scale, x, y);
+}
+
+/** y = K_el x: internal elastic forces without supports and without Dirichlet masking. */
+export function elasticForce(L: Level, x: Float64Array, y: Float64Array): void {
+  elementProduct(L, x, y);
 }
 
 /** y = K x (fixed DOFs: x assumed 0, y set to 0). */
 export function matvec(L: Level, x: Float64Array, y: Float64Array): void {
   if (L.Kel) kelMatvec(L, x, y);
   else if (L.par) L.par(x, y);
-  else {
-    y.fill(0);
-    kernelFor(L.K1)(L.elNodes, L.elW, L.nEl, L.scale, x, y);
-  }
+  else elementProduct(L, x, y);
   if (L.penNode.length) applyPenalty(L, x, y);
   const fixed = L.fixed;
   for (let i = 0; i < y.length; i++) if (fixed[i]) y[i] = 0;
@@ -482,7 +532,7 @@ function parentsOf(fine: Level, coarse: Level): { parent: Int32Array; pos: Uint8
 
 /** Galerkin element matrices of `coarse` from the (weighted or Galerkin) element matrices of `fine` */
 function galerkinLevel(fine: Level, coarse: Level): void {
-  const Kel = coarse.Kel ?? (coarse.Kel = new Float64Array(coarse.nEl * 576));
+  const Kel = coarse.Kel ?? (coarse.Kel = kelStorage(coarse));
   Kel.fill(0);
   const { parent, pos } = parentsOf(fine, coarse);
   if (fine.Kel) {
@@ -545,7 +595,35 @@ function makeKelKernel(): KelKernel {
     };
   }
 }
+/**
+ * WebAssembly Galerkin kernel of a level: its element matrices live in the module's memory (galerkinLevel writes
+ * them there), x and y are copied in and out per product.
+ */
+type WasmKel = { k: WasmKelKernel; en: number; K: number; x: number; y: number; Kel: Float64Array; X: Float64Array; Y: Float64Array };
+const wasmKels = new WeakMap<Level, WasmKel>();
+function kelStorage(L: Level): Float64Array {
+  if (wasmOn && L.nEl >= WASM_MIN_ELEMENTS / 8) {
+    const nDof = L.nNodes * 3, en = 0, K = L.nEl * 32, x = K + L.nEl * 4608, y = x + nDof * 8;
+    const k = wasmKelKernel(y + nDof * 8);
+    if (k) {
+      const buf = k.memory.buffer;
+      new Int32Array(buf, en, L.nEl * 8).set(L.elNodes);
+      const c: WasmKel = { k, en, K, x, y, Kel: new Float64Array(buf, K, L.nEl * 576), X: new Float64Array(buf, x, nDof), Y: new Float64Array(buf, y, nDof) };
+      wasmKels.set(L, c);
+      return c.Kel;
+    }
+  }
+  return new Float64Array(L.nEl * 576);
+}
 function kelMatvec(L: Level, x: Float64Array, y: Float64Array): void {
+  const c = wasmKels.get(L);
+  if (c && c.Kel === L.Kel && wasmOn) {
+    c.X.set(x);
+    c.Y.fill(0);
+    c.k.run(c.en, c.K, 0, L.nEl, c.x, c.y);
+    y.set(c.Y);
+    return;
+  }
   y.fill(0);
   (kelKernel ??= makeKelKernel())(L.elNodes, L.Kel!, L.nEl, x, y);
 }

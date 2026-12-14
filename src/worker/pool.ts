@@ -7,7 +7,8 @@
  * Without it, or if a helper does not start, the solver simply stays on one thread. The analysis worker itself is
  * participant 0; the helpers wait on an Atomics counter and run their chunk of each phase (see core/parallel.ts).
  */
-import { kernelFor, type Level, type MatvecPool } from '../core/fem';
+import { kernelFor, wasmKernelActive, wasmLayout, type Level, type MatvecPool } from '../core/fem';
+import { wasmKernelFor } from '../core/wasmkernel';
 import { loopContext, type LoopJob, type LoopRunner, type NLArrays } from '../core/nlkernels';
 import { layerChunks } from '../core/parallel';
 
@@ -25,7 +26,9 @@ export class ParallelError extends Error {}
 
 export type HelperIn =
   | { type: 'init'; ctrl: Int32Array }
-  | { type: 'level'; id: number; en: Int32Array; w: Float64Array | null; X: Float64Array; Y: Float64Array; K1: Float64Array; scale: number; ranges: [number, number][] }
+  | { type: 'level'; id: number; en: Int32Array; w: Float64Array | null; X: Float64Array; Y: Float64Array; K1: Float64Array; scale: number; ranges: [number, number][];
+      /** the arrays live in this shared WebAssembly memory (byte offsets): the helper runs the SIMD kernel on it */
+      wasm?: { mem: WebAssembly.Memory; en: number; w: number; x: number; y: number } }
   | { type: 'job'; id: number; job: LoopJob; ranges: [number, number][] | null }
   | { type: 'update'; id: number; arrays: Partial<NLArrays> }
   | { type: 'run' };
@@ -71,15 +74,22 @@ class WorkerPool implements MatvecPool {
       const chunks = layerChunks(L, this.threads);
       if (!chunks) return;
       const P = chunks.length / 2;
-      const en = shared(L.elNodes), w = L.elW ? shared(L.elW) : null;
+      // the arrays in one shared WebAssembly memory where the SIMD kernel runs (views on it serve the JS kernel too)
+      const wm = sharedWasm(L);
+      const en = wm ? wm.en : shared(L.elNodes), w = wm ? wm.w : L.elW ? shared(L.elW) : null;
       // the level works on the shared weights from now on: changed weights (topology optimisation) reach the helpers
       if (w) L.elW = w;
-      const X = new Float64Array(new SharedArrayBuffer(L.nNodes * 24)), Y = new Float64Array(new SharedArrayBuffer(L.nNodes * 24));
+      const X = wm ? wm.X : new Float64Array(new SharedArrayBuffer(L.nNodes * 24)), Y = wm ? wm.Y : new Float64Array(new SharedArrayBuffer(L.nNodes * 24));
       for (let p = 1; p < P; p++) {
-        helpers[p - 1].postMessage({ type: 'level', id, en, w, X, Y, K1: L.K1, scale: L.scale, ranges: [chunks[2 * p], chunks[2 * p + 1]] } satisfies HelperIn);
+        helpers[p - 1].postMessage({ type: 'level', id, en, w, X, Y, K1: L.K1, scale: L.scale, ranges: [chunks[2 * p], chunks[2 * p + 1]],
+          ...(wm ? { wasm: wm.off } : {}) } satisfies HelperIn);
         expected++;
       }
-      const kern = kernelFor(L.K1);
+      const js = kernelFor(L.K1);
+      const kern = (a: number, b: number) => {
+        if (wm) wm.k.run(wm.off.en, w ? wm.off.w : 0, a, b, L.scale, wm.off.x, wm.off.y);
+        else js(en.subarray(a * 8, b * 8), w ? w.subarray(a, b) : null, b - a, L.scale, X, Y);
+      };
       const own = [chunks[0], chunks[1]];
       L.par = (x, y) => {
         X.set(x);
@@ -91,7 +101,7 @@ class WorkerPool implements MatvecPool {
           Atomics.add(ctrl, SEQ, 1);
           Atomics.notify(ctrl, SEQ);
           const [a, b] = own[phase];
-          if (b > a) kern(en.subarray(a * 8, b * 8), w ? w.subarray(a, b) : null, b - a, L.scale, X, Y);
+          if (b > a) kern(a, b);
           waitFor(ctrl, REM, 0);
         }
         y.set(Y);
@@ -186,6 +196,30 @@ class WorkerPool implements MatvecPool {
   close(): void {
     this.release();
     for (const h of this.helpers) h.terminate();
+  }
+}
+
+/**
+ * A level's arrays (element nodes, weights, x, y) in a shared WebAssembly memory with the SIMD kernel on it, or null
+ * (no shared WebAssembly memory or no SIMD here: the pool keeps the JS kernel on SharedArrayBuffers).
+ */
+function sharedWasm(L: Level) {
+  if (!wasmKernelActive()) return null;
+  try {
+    const nDof = L.nNodes * 3;
+    const off = wasmLayout(L.nEl, nDof);
+    const pages = Math.ceil(off.bytes / 65536) + 1;
+    const mem = new WebAssembly.Memory({ initial: pages, maximum: pages, shared: true });
+    const k = wasmKernelFor(L.K1, off.bytes, mem);
+    if (!k) return null;
+    const buf = mem.buffer as unknown as SharedArrayBuffer;
+    const en = new Int32Array(buf, off.en, L.nEl * 8);
+    en.set(L.elNodes);
+    const w = L.elW ? new Float64Array(buf, off.w, L.nEl) : null;
+    if (w) w.set(L.elW!);
+    return { k, en, w, X: new Float64Array(buf, off.x, nDof), Y: new Float64Array(buf, off.y, nDof), off: { mem, en: off.en, w: off.w, x: off.x, y: off.y } };
+  } catch {
+    return null;
   }
 }
 

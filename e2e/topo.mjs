@@ -14,7 +14,9 @@ await declineGuide(page);
 const errors = [];
 page.on('pageerror', (e) => errors.push(String(e)));
 page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
-await page.goto(new URL('?app=topo', url).href);
+// extra query parameters of the given url are kept (e.g. ?wasm=0 or ?threads=1 to compare)
+const extra = new URL(url).searchParams.toString();
+await page.goto(new URL('?app=topo' + (extra ? '&' + extra : ''), url).href);
 await page.getByRole('button', { name: 'Advanced' }).click();
 await page.getByText('Beispiel laden').click();
 await page.waitForTimeout(400);
