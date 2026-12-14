@@ -783,7 +783,7 @@ td.ck-value { font-variant-numeric: tabular-nums; }
 .gd-group { margin: 10px 0; display: flex; flex-direction: column; gap: 4px; }
 .gd-label { font-weight: 600; font-size: 0.92em; display: flex; align-items: center; gap: 6px; }
 .gd-inline { display: flex; align-items: center; gap: 6px; font-size: 0.92em; }
-.gd-inline input[type=number] { width: 96px; }
+.gd-inline input.num-field { width: 96px; }
 .gd-sub { padding-left: 24px; }
 .gd-row { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin: 2px 0; }
 .gd-row button.on { background: var(--gd-keep); color: #fff; border-color: var(--gd-keep); }
@@ -1016,3 +1016,10 @@ html.dark .start-card.sc-gen { --c: #f28dbd; --cs: #2c1c24; background: linear-g
 .gd-bounds th { font-weight: 500; color: var(--muted); padding: 2px 4px; text-align: left; }
 .gd-bounds td { padding: 2px 3px; }
 .gd-bounds input { width: 78px; }
+/* generative design: picking the objects of an imported file as connectors */
+.conn-pick .body-row { cursor: pointer; }
+.conn-pick .body-row.remove { opacity: 0.6; }
+.conn-pick .body-row .body-name { flex: 1 1 auto; }
+/* goal step: the target value and the material below it */
+.gen-target { margin-top: 8px; }
+.gd-subhead { font-size: 0.85rem; font-weight: 600; margin: 14px 0 6px; color: var(--muted); }

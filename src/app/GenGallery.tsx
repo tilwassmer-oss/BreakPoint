@@ -175,7 +175,7 @@ export function GenGallery(p: {
         <ul class="study-cards">
           {order.filter(({ i }) => shown(i)).map(({ c, i }) => (
             <li key={i} class={`study-card ${i === p.selected ? 'sel' : ''} ${front[i] ? 'pareto' : ''} ${c.state} ${g && g.group[i] >= 0 && !g.leaders.includes(i) ? 'member' : ''}`} data-study-card={i}
-              data-group={g ? g.group[i] : undefined}
+              data-group={g ? g.group[i] : undefined} data-mass={c.massG != null ? c.massG.toFixed(2) : undefined}
               onMouseEnter={() => c.state === 'done' && p.onSelect(i)}>
               <button class="study-card-btn" disabled={c.state !== 'done'} onClick={() => p.onOpen(i)}>
                 {c.thumb ? <img src={c.thumb} alt="" width={96} height={96} /> : <span class="study-thumb-empty">{t(`gen.state.${c.state}`)}</span>}

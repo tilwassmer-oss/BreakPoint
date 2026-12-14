@@ -32,7 +32,7 @@ const clickAt = async (p, view) => {
   await page.waitForTimeout(200);
 };
 await clickAt([0, 10, 20], [-1, -0.4, 0.3]); // wall -> fixed
-await page.getByRole('button', { name: /Fläche/ }).first().click();
+await page.locator('[data-load-tool="face"]').click();
 await clickAt([55, 10, 40], [0.6, -1, 0.7]); // arm top
 await clickAt([60, 10, 37], [1, -0.4, 0.3]); // arm end face
 const amounts = page.getByLabel('Betrag', { exact: true });

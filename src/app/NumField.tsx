@@ -33,6 +33,9 @@ export function NumField(p: {
   onCommit: (v: number) => void;
   /** an empty field means "automatic": onClear is called */
   onClear?: () => void;
+  /** take every valid draft over while typing (cheap values such as a diameter: a click into the 3D view does not
+   *  take the focus from the field, so it would still use the old value); the text is not rewritten meanwhile */
+  live?: boolean;
   min?: number;
   max?: number;
   step?: number;
@@ -45,7 +48,7 @@ export function NumField(p: {
   title?: string;
   [data: `data-${string}`]: string | number | boolean | undefined;
 }) {
-  const { value, onCommit, onClear, min, max, step = 1, digits = 2, class: cls, ...rest } = p;
+  const { value, onCommit, onClear, min, max, step = 1, digits = 2, live, class: cls, ...rest } = p;
   const shown = showNum(value, digits);
   const [draft, setDraft] = useState<string | null>(null);
   const ref = useRef<HTMLInputElement>(null);
@@ -62,7 +65,14 @@ export function NumField(p: {
     <input {...rest} class={cls ? `num-field ${cls}` : 'num-field'} ref={ref} type="text" inputMode="decimal" autoComplete="off" spellcheck={false}
       value={draft ?? shown}
       onFocus={(e) => setDraft((e.target as HTMLInputElement).value)}
-      onInput={(e) => setDraft((e.target as HTMLInputElement).value)}
+      onInput={(e) => {
+        const txt = (e.target as HTMLInputElement).value;
+        setDraft(txt);
+        if (live) {
+          const r = commitNum(txt, { min, max });
+          if (r.ok && r.value !== null && r.value !== value) onCommit(r.value);
+        }
+      }}
       onBlur={(e) => commit((e.target as HTMLInputElement).value)}
       onKeyDown={(e) => {
         const el = e.target as HTMLInputElement;

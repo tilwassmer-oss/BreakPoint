@@ -402,7 +402,7 @@ export function Guide(p: GuideProps) {
           {loadTool === 'circle' && (
             <label class="guide-row">
               {t('load.diameter')}
-              <NumField min={0.1} style={{ width: '80px' }} value={p.circleD} onCommit={p.setCircleD} />
+              <NumField live min={0.1} style={{ width: '80px' }} value={p.circleD} onCommit={p.setCircleD} />
               mm
             </label>
           )}
@@ -434,7 +434,7 @@ export function Guide(p: GuideProps) {
           <div class="guide-amount">
             <span class="swatch" style={{ background: ld.color }} />
             <span class="muted small">{t('guide.exact')}</span>
-            <NumField min={0} step={0.1} digits={4} value={ld.kg * p.forceFactor} aria-label={t('load.amount')}
+            <NumField live min={0} step={0.1} digits={4} value={ld.kg * p.forceFactor} aria-label={t('load.amount')}
               onCommit={(v) => p.updLoad(ld.id, { kg: v / p.forceFactor })} />
             <span>{p.unit}</span>
           </div>

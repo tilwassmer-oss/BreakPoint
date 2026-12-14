@@ -17,6 +17,8 @@ page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
 page.on('dialog', (d) => d.accept());
 await page.goto(new URL('?app=gen', url).href);
 await page.getByRole('button', { name: 'Advanced' }).click();
+// the generative design starts from nothing; this test uses a whole part as the design space
+await page.locator('[data-conn-leave]').click();
 await page.getByText('Beispiel laden').click();
 await page.waitForTimeout(400);
 const clickAt = async (p, view) => {
@@ -30,7 +32,7 @@ const clickAt = async (p, view) => {
   await page.waitForTimeout(200);
 };
 await clickAt([0, 10, 20], [-1, -0.4, 0.3]); // wall -> fixed
-await page.getByRole('button', { name: /Fläche/ }).first().click();
+await page.locator('[data-load-tool="face"]').click();
 await clickAt([55, 10, 40], [0.6, -1, 0.7]); // arm top
 await page.getByLabel('Betrag', { exact: true }).nth(0).fill('5');
 const res = {};
@@ -57,15 +59,12 @@ await page.locator('.gd-res input[type=range]').evaluate((el) => {
 await page.locator('[data-overhang]').check();
 await page.locator('[data-overhang-dir="+X"]').click();
 res.overhangDir = await page.locator('[data-overhang-dir].on').getAttribute('data-overhang-dir');
-// one share of material (30 %), three shapes each, coarse first then fine
-// the chip's label covers its checkbox: toggle by clicking the label
-const chip = async (v, on) => {
-  const box = page.locator(`[data-study-value="${v}"]`);
-  if ((await box.isChecked()) !== on) await page.locator('label.study-chip', { has: box }).click();
-};
-await chip('0.25', true);
-for (const v of ['0.15', '0.35', '0.5']) await chip(v, false);
-res.values = await page.locator('[data-study-value]').evaluateAll((els) => els.filter((e) => e.checked).map((e) => e.getAttribute('data-study-value')));
+// goal "Masse vorgeben": 25 % of the full design space, three shapes, coarse first then fine
+await page.locator('[data-gd-mode="stiff"]').click();
+const full = +(await page.locator('[data-gen-full-mass]').getAttribute('data-gen-full-mass'));
+res.budget = Math.round(full * 0.25 * 10) / 10;
+await page.locator('[data-gen-mass]').fill(String(res.budget));
+await page.locator('[data-gen-mass]').press('Enter');
 await page.locator('[data-div-count="3"]').click();
 res.vary = await page.locator('[data-div-vary]').evaluateAll((els) => els.map((e) => `${e.getAttribute('data-div-vary')}:${e.checked}`));
 await page.locator('[data-gen-cf]').check();

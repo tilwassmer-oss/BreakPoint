@@ -999,7 +999,7 @@
   "app.checkText": "Will my part hold? Set supports and loads and see where it deforms, how highly it is loaded and how much safety is left.",
   "app.checkSteps": "Model · Material · Supports · Loads · Compute",
   "topo.setup.stepZones": "Keep & keep free",
-  "topo.setup.stepSpace": "Design space & zones",
+  "topo.setup.stepSpace": "Design space & clearance",
   "topo.setup.stepGoal": "Goal & compute",
   "topo.setup.more": "More settings",
   "topo.setup.speed": "Computing time",

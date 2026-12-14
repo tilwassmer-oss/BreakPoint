@@ -51,7 +51,7 @@ const clickAt = async (p, view) => {
   await page.waitForTimeout(200);
 };
 await clickAt([0, 5, 5], [-1, -0.4, 0.3]);
-await page.getByRole('button', { name: /Fläche/ }).first().click();
+await page.locator('[data-load-tool="face"]').click();
 await clickAt([100, 5, 5], [1, -0.4, 0.3]);
 await page.getByRole('button', { name: 'Berechnen' }).click();
 await page.locator('.result-panel').waitFor({ timeout: 120000 });

@@ -29,7 +29,7 @@ const clickAt = async (p, view) => {
   await page.waitForTimeout(200);
 };
 await clickAt([0, 10, 20], [-1, -0.4, 0.3]); // wall -> fixed
-await page.getByRole('button', { name: /Fläche/ }).first().click();
+await page.locator('[data-load-tool="face"]').click();
 await clickAt([55, 10, 40], [0.6, -1, 0.7]); // arm top
 await page.getByLabel('Betrag', { exact: true }).nth(0).fill('5');
 await page.locator('.gd-res input[type=range]').evaluate((el) => {

@@ -999,7 +999,7 @@
   "app.checkText": "Hält mein Teil? Halterungen und Lasten setzen und sehen, wo es sich verformt, wie stark es belastet ist und wie viel Sicherheit bleibt.",
   "app.checkSteps": "Modell · Material · Halterungen · Lasten · Berechnen",
   "topo.setup.stepZones": "Erhalten & Freihalten",
-  "topo.setup.stepSpace": "Bauraum & Zonen",
+  "topo.setup.stepSpace": "Bauraum & Freiraum",
   "topo.setup.stepGoal": "Ziel & Berechnen",
   "topo.setup.more": "Weitere Einstellungen",
   "topo.setup.speed": "Rechendauer",

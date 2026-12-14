@@ -2008,7 +2008,7 @@ export function App() {
   const loadToolBtn = (tl: Tool, mode: SelectMode | null, label: string, icon: IconName) => {
     const on = tool === tl && (mode === null || selMode === mode);
     return (
-      <button class={`tool-btn ${on ? 'active load' : ''}`} aria-pressed={on} data-load-tool={mode ?? tl}
+      <button class={`tool-btn ${on ? 'active load' : ''}`} aria-pressed={on} data-load-tool={mode === 'click' || !mode ? tl : mode}
         onClick={() => {
           if (on) { setTool('none'); return; }
           if (mode) setSelMode(mode);
@@ -2069,14 +2069,14 @@ export function App() {
         <div class="load">
           {ld.kind === 'torque' && ld.shape === 'face' ? (
             <>
-              <NumField step={0.1} digits={4} value={ld.torqueNm} aria-label={t('load.torque')}
+              <NumField live step={0.1} digits={4} value={ld.torqueNm} aria-label={t('load.torque')}
                 onCommit={(v) => updLoad(ld.id, { torqueNm: v })} />
               <span>N·m</span>
               <Info text={t('load.torqueHelp')} />
             </>
           ) : (
             <>
-              <NumField min={0} step={0.1} digits={4} value={ld.kg * forceFactor} aria-label={t('load.amount')}
+              <NumField live min={0} step={0.1} digits={4} value={ld.kg * forceFactor} aria-label={t('load.amount')}
                 onCommit={(v) => updLoad(ld.id, { kg: v / forceFactor })} />
               <span>{unitK === 'N' ? 'N' : t('bc.kg')}</span>
               <select value={ld.dir} title={t('bc.direction')} aria-label={t('bc.direction')}
@@ -2137,7 +2137,7 @@ export function App() {
             <div class="row sel-opts">
               {selMode === 'brush' && (
                 <label class="num">{t('sel.diameter')}
-                  <NumField min={0.5} value={brushD} onCommit={setBrushD} /> mm
+                  <NumField live min={0.5} value={brushD} onCommit={setBrushD} /> mm
                 </label>
               )}
               <button class={`small ${eraser ? 'on' : ''}`} aria-pressed={eraser} onClick={() => setEraser(!eraser)}>
@@ -2516,7 +2516,7 @@ export function App() {
         {tool === 'circle' && (
           <label class="load">
             {t('load.diameter')}
-            <NumField min={0.1} value={circleD} onCommit={setCircleD} data-circle-d />
+            <NumField live min={0.1} value={circleD} onCommit={setCircleD} data-circle-d />
             mm
           </label>
         )}
@@ -3005,7 +3005,7 @@ function VecInput(p: { label: string; value: Vec3; unit?: string; help?: string;
     <div class="load vec">
       <span class="muted">{p.label}</span>
       {[0, 1, 2].map((k) => (
-        <NumField step={p.unit ? 1 : 0.1} digits={3} value={p.value[k]} aria-label={`${p.label} ${'xyz'[k]}`}
+        <NumField live step={p.unit ? 1 : 0.1} digits={3} value={p.value[k]} aria-label={`${p.label} ${'xyz'[k]}`}
           onCommit={(x) => {
             const v = [...p.value] as Vec3;
             v[k] = x;

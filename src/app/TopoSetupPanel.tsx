@@ -132,7 +132,7 @@ export function TopoSetupPanel(p: TopoSetupProps) {
         }}>
           {!p.scratch && <option value="part">{t('topo.setup.spacePart')}</option>}
           <option value="box">{t('topo.setup.spaceBox')}</option>
-          <option value="body">{s.space.kind === 'body' ? t('topo.setup.spaceBodyNamed', { name: s.space.name }) : t('topo.setup.spaceBody')}</option>
+          {(p.advanced || s.space.kind === 'body') && <option value="body">{s.space.kind === 'body' ? t('topo.setup.spaceBodyNamed', { name: s.space.name }) : t('topo.setup.spaceBody')}</option>}
         </select>
         {s.space.kind === 'box' && <BoxBounds space={s.space} bbox={p.bbox} disabled={p.disabled} onChange={(space) => set({ space })} />}
         {s.space.kind !== 'part' && !p.scratch && <small class="muted">{t('topo.setup.spaceNote')}</small>}

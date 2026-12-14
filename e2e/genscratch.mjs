@@ -18,8 +18,8 @@ page.on('dialog', (d) => d.accept());
 await page.goto(new URL('?app=gen', url).href);
 await page.getByRole('button', { name: 'Advanced' }).click();
 const res = {};
-res.startShown = await page.locator('[data-scratch]').count();
-await page.locator('[data-scratch]').click();
+// a new design from nothing is the default: the connector editor is there at once
+res.autoScratch = await page.locator('[data-conn-add]').count() > 0;
 await page.locator('[data-conn-example]').click();
 await page.waitForTimeout(600);
 res.connectors = await page.locator('[data-conn]').count();
@@ -44,7 +44,7 @@ await clickAt([0, -1.5, 23.95], [0.02, -1, -0.12]);
 await clickAt([0, -1.5, -16.05], [0.02, -1, -0.12]);
 res.supports = await page.locator('.load.support').count();
 // load: the lower inner wall of the third bore, as a bearing load of 5 kg downwards
-await page.getByRole('button', { name: /Fläche/ }).first().click();
+await page.locator('[data-load-tool="face"]').click();
 await clickAt([70, -1.5, -3.95], [0.02, -1, 0.12]);
 const kind = page.getByLabel('Lastart').first();
 if (await kind.count()) await kind.selectOption('bearing');
@@ -55,7 +55,14 @@ await page.locator('.gd-res input[type=range]').evaluate((el) => {
   el.value = '0.1';
   el.dispatchEvent(new Event('input', { bubbles: true }));
 });
-// two proposals only (25 % and 35 % material)
+// goal "Masse vorgeben": a budget of 25 % of the full design space, two proposals
+await page.locator('[data-gd-mode="stiff"]').click();
+const full = +(await page.locator('[data-gen-full-mass]').getAttribute('data-gen-full-mass'));
+res.budget = Math.round(full * 0.25 * 10) / 10;
+const mass = page.locator('[data-gen-mass]');
+await mass.fill(String(res.budget).replace('.', ','));
+await mass.press('Enter');
+await page.locator('[data-div-count="2"]').click();
 res.count = await page.locator('[data-study-count]').getAttribute('data-study-count');
 await page.screenshot({ path: `${out}/scratch-setup.png` });
 const t0 = Date.now();
@@ -64,6 +71,8 @@ await page.locator('.study-panel').waitFor({ timeout: 2400000 });
 res.seconds = Math.round((Date.now() - t0) / 1000);
 await page.waitForTimeout(800);
 res.cards = await page.locator('[data-study-card]').count();
+// every proposal holds the mass budget (the solid cut within 15 %)
+res.cardMass = await page.locator('[data-study-card]').evaluateAll((els) => els.map((e) => e.getAttribute('data-mass')));
 res.panel = (await page.locator('.study-panel').innerText()).replace(/\n+/g, ' | ').slice(0, 900);
 await page.screenshot({ path: `${out}/scratch-gallery.png` });
 await page.locator('.study-card-btn:not([disabled])').first().click();

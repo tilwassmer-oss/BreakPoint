@@ -16,6 +16,8 @@ page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
 page.on('dialog', (d) => d.accept());
 await page.goto(new URL('?app=gen', url).href);
 await page.getByRole('button', { name: 'Advanced' }).click();
+// the generative design starts from nothing; this test uses a whole part as the design space
+await page.locator('[data-conn-leave]').click();
 await page.getByText('Beispiel laden').click();
 await page.waitForTimeout(400);
 const clickAt = async (p, view) => {
@@ -29,7 +31,7 @@ const clickAt = async (p, view) => {
   await page.waitForTimeout(200);
 };
 await clickAt([0, 10, 20], [-1, -0.4, 0.3]); // wall -> fixed
-await page.getByRole('button', { name: /Fläche/ }).first().click();
+await page.locator('[data-load-tool="face"]').click();
 await clickAt([55, 10, 40], [0.6, -1, 0.7]); // arm top
 await page.getByLabel('Betrag', { exact: true }).nth(0).fill('5');
 await page.locator('.gd-res input[type=range]').evaluate((el) => {
@@ -37,9 +39,9 @@ await page.locator('.gd-res input[type=range]').evaluate((el) => {
   el.dispatchEvent(new Event('input', { bubbles: true }));
 });
 const res = {};
-// Advanced generative design: the parameter lists are shown directly (step 7)
+// Advanced generative design: the goal (step 5) and the variation lists (step 6); two proposals
+await page.locator('[data-div-count="2"]').click();
 res.count = await page.locator('[data-study-count]').getAttribute('data-study-count');
-res.chips = await page.locator('.study-chip').allInnerTexts();
 await page.locator('.study-setup').scrollIntoViewIfNeeded();
 await page.screenshot({ path: `${out}/study-setup.png` });
 const t0 = Date.now();

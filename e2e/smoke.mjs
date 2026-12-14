@@ -32,7 +32,7 @@ const clickAt = async (p, view) => {
 // wall face x = 0 (seen from -x), tool "fix" is active by default
 await clickAt([0, 10, 20], [-1, -0.4, 0.3]);
 // load: top of the arm at x = 55
-await page.getByRole('button', { name: /Fläche/ }).first().click();
+await page.locator('[data-load-tool="face"]').click();
 await clickAt([55, 10, 40], [0.6, -1, 0.7]);
 await page.locator('.load input.num-field').fill('5');
 await page.screenshot({ path: `${out}/setup.png` });
