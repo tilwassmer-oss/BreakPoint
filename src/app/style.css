@@ -73,7 +73,8 @@ aside h2 { font-size: 1rem; margin: 6px 0 8px; }
 .error { background: var(--error-bg); border-left: 3px solid var(--red); padding: 6px 8px; font-size: 0.85rem; margin: 6px 0; }
 .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 4px; }
 .row.end { justify-content: flex-end; margin-top: 14px; }
-select, input[type='number'] { border: 1px solid var(--input-line); border-radius: 6px; padding: 4px 6px; background: var(--input-bg); color: var(--text); }
+select, input.num-field { border: 1px solid var(--input-line); border-radius: 6px; padding: 4px 6px; background: var(--input-bg); color: var(--text); }
+input.num-field { width: 80px; font-variant-numeric: tabular-nums; }
 button { border: 1px solid var(--input-line); background: var(--input-bg); color: var(--text); border-radius: 6px; padding: 6px 10px; cursor: pointer; }
 button:hover { background: var(--hover); }
 button.small { padding: 3px 8px; font-size: 0.85rem; }
@@ -91,10 +92,10 @@ button.icon { border: none; padding: 2px 6px; color: var(--muted); }
 .swatch { display: inline-block; width: 12px; height: 12px; border-radius: 3px; vertical-align: middle; }
 .fixed-count { font-size: 0.88rem; margin: 6px 0; }
 .load { display: flex; gap: 6px; align-items: center; margin: 6px 0; font-size: 0.88rem; flex-wrap: wrap; }
-.load input[type='number'] { width: 70px; }
+.load input.num-field { width: 70px; }
 .load select { max-width: 100%; min-width: 0; }
 .load-card .load select:not(.kind) { flex: 1; }
-.load input[type='number'] { width: 62px; }
+.load input.num-field { width: 62px; }
 .check { display: flex; gap: 6px; align-items: center; font-size: 0.88rem; margin: 8px 0; cursor: pointer; }
 .modes { display: flex; gap: 6px; margin-bottom: 10px; }
 .modes label {
@@ -257,7 +258,7 @@ table.compare tr.current { background: var(--accent-soft); font-weight: 600; }
 .load-card .load { margin: 4px 0; }
 .load-card .load .icon { margin-left: auto; }
 .load-card select.kind { max-width: 170px; }
-.load.vec input[type='number'] { width: 62px; }
+.load.vec input.num-field { width: 62px; }
 .small { font-size: 0.78rem; }
 .axes { display: inline-flex; gap: 2px; }
 .axis { padding: 1px 6px; font-size: 0.75rem; border-radius: 4px; color: var(--muted); }
@@ -276,7 +277,7 @@ table.compare.probes tbody tr, table.compare.reactions tbody tr, table.compare.c
   padding: 6px 12px; border-radius: 8px; font-size: 0.85rem; pointer-events: none;
 }
 .legend-opt { display: flex; gap: 6px; align-items: center; font-size: 0.75rem; color: var(--muted); margin-top: 6px; }
-.legend-opt input[type='number'] { width: 74px; font-size: 0.75rem; padding: 2px 4px; }
+.legend-opt input.num-field { width: 74px; font-size: 0.75rem; padding: 2px 4px; }
 .ramp.diverging { background: linear-gradient(90deg, #0f2173, #336be0 25%, #eeeeee 50%, #f5734d 75%, #db2121); }
 
 /* ---- v1.3: BreakPoint – themes, bodies, print direction, plain-language result ---- */

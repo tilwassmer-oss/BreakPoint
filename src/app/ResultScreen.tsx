@@ -11,6 +11,7 @@ import type { PublicResult } from '../worker/analysis.worker';
 import { Info } from './Info';
 import { matName } from './materialText';
 import { Icon } from './icons';
+import { NumField } from './NumField';
 import {
   ADVANCED_FIELDS, BASIC_FIELDS, rampCss, SIGNED, UNIT, UTIL_STOPS, probeValues,
   type Axis, type Field, type FieldContext, type Probe,
@@ -786,8 +787,8 @@ export function ViewBar(props: {
             <input class="section-slider" type="range" min={lo} max={hi} step={(hi - lo) / 400} value={sec.at}
               aria-label={t('view.sectionPos')}
               onInput={(e) => set({ section: { ...sec, at: +(e.target as HTMLInputElement).value } })} />
-            <input class="section-at" type="number" step={+((hi - lo) / 50).toPrecision(1)} value={+sec.at.toFixed(2)} aria-label={t('view.sectionPos')}
-              onChange={(e) => set({ section: { ...sec, at: Math.min(hi, Math.max(lo, +(e.target as HTMLInputElement).value)) } })} />
+            <NumField class="section-at" step={+((hi - lo) / 50).toPrecision(1)} min={lo} max={hi} value={sec.at} aria-label={t('view.sectionPos')}
+              onCommit={(v) => set({ section: { ...sec, at: v } })} />
             <span class="seg-label">mm</span>
             <button class="with-ic" title={t('view.sectionFlip')} aria-label={t('view.sectionFlip')}
               onClick={() => set({ section: { ...sec, flip: !sec.flip } })}><Icon name="flip" size={15} /></button>
@@ -828,9 +829,9 @@ export function ViewBar(props: {
                 <label><input type="checkbox" checked={view.scale === null} onChange={(e) => set({ scale: (e.target as HTMLInputElement).checked ? null : { min, max } })} /> {t('legend.auto')}</label>
                 {view.scale && (
                   <>
-                    <input type="number" aria-label="min" value={+view.scale.min.toPrecision(4)} onChange={(e) => set({ scale: { ...view.scale!, min: +(e.target as HTMLInputElement).value } })} />
+                    <NumField digits={4} aria-label="min" value={view.scale.min} onCommit={(v) => set({ scale: { ...view.scale!, min: v } })} />
                     <span>…</span>
-                    <input type="number" aria-label="max" value={+view.scale.max.toPrecision(4)} onChange={(e) => set({ scale: { ...view.scale!, max: +(e.target as HTMLInputElement).value } })} />
+                    <NumField digits={4} aria-label="max" value={view.scale.max} onCommit={(v) => set({ scale: { ...view.scale!, max: v } })} />
                   </>
                 )}
               </div>

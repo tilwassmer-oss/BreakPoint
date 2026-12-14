@@ -7,6 +7,7 @@
 import { GEN_MAX, GEN_SFS, GEN_VOLUMES, genCount, type GenDiversity, type GenParams } from '../core/gen/variants';
 import { fmt, t } from '../i18n';
 import { Info } from './Info';
+import { NumField } from './NumField';
 
 /** the study's parameter lists in the design section */
 export function GenSetup(p: {
@@ -36,11 +37,8 @@ export function GenSetup(p: {
       </div>
       <span class="gd-label">{t('gen.rMins')} <Info text={t('gen.rMinsHelp')} /></span>
       <label class="gd-inline">{t('gen.rMinSecond')}
-        <input type="number" min={0.2} step={0.1} value={second ?? ''} placeholder={t('gen.none')} disabled={p.disabled}
-          onChange={(e) => {
-            const v = parseFloat((e.target as HTMLInputElement).value.replace(',', '.'));
-            p.onChange({ ...s, rMins: Number.isFinite(v) && v > 0 ? [null, v] : [null] });
-          }} /> mm
+        <NumField min={0.2} step={0.1} value={second ?? null} placeholder={t('gen.none')} disabled={p.disabled}
+          onCommit={(v) => p.onChange({ ...s, rMins: [null, v] })} onClear={() => p.onChange({ ...s, rMins: [null] })} /> mm
       </label>
       <span class="gd-label">{t('gen.materials')}</span>
       <div class="study-mats">
@@ -86,8 +84,8 @@ function Diversity(p: { d: GenDiversity; cases: number; disabled: boolean; onCha
             </label>
           ))}
           <label class="gd-inline small">{t('gen.divSeed')}
-            <input type="number" min={1} step={1} value={d.seed} disabled={p.disabled} data-div-seed
-              onChange={(e) => { const v = Math.round(+(e.target as HTMLInputElement).value); if (v >= 1) p.onChange({ ...d, seed: v }); }} />
+            <NumField min={1} digits={0} value={d.seed} disabled={p.disabled} data-div-seed
+              onCommit={(v) => p.onChange({ ...d, seed: Math.round(v) })} />
           </label>
         </div>
       )}

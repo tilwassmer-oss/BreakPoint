@@ -9,6 +9,7 @@ import { continueFrom, paretoFront, type VariantParams } from '../core/gen/varia
 import { fmt, t } from '../i18n';
 import { Icon } from './icons';
 import { Info } from './Info';
+import { NumField } from './NumField';
 
 export interface GenCard {
   params: VariantParams;
@@ -128,10 +129,10 @@ export function GenGallery(p: {
             {contValue !== null && (
               <div class="gen-cont">
                 <label class="gd-inline small">{sel.params.mode === 'stiff' ? t('gen.contVolume') : t('gen.contSf')}
-                  <input type="number" data-gen-cont-value min={sel.params.mode === 'stiff' ? 5 : 1} max={sel.params.mode === 'stiff' ? 90 : 10}
+                  <NumField data-gen-cont-value min={sel.params.mode === 'stiff' ? 5 : 1} max={sel.params.mode === 'stiff' ? 90 : 10}
                     step={sel.params.mode === 'stiff' ? 1 : 0.1}
                     value={sel.params.mode === 'stiff' ? Math.round(contValue * 100) : contValue}
-                    onChange={(e) => { const v = parseFloat((e.target as HTMLInputElement).value.replace(',', '.')); if (Number.isFinite(v)) setContValue(sel.params.mode === 'stiff' ? v / 100 : v); }} />
+                    onCommit={(v) => setContValue(sel.params.mode === 'stiff' ? v / 100 : v)} />
                   {sel.params.mode === 'stiff' ? ' %' : ''}
                 </label>
                 <button class="small primary" data-gen-cont-run onClick={() => { cont({ value: contValue }); setContValue(null); }}>{t('gen.contRun')}</button>

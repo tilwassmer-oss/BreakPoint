@@ -8,6 +8,7 @@ import type { AvoidShape, TopoSetup } from '../core/topo/setup';
 import { fmt, t } from '../i18n';
 import { Info } from './Info';
 import { Icon } from './icons';
+import { NumField } from './NumField';
 
 export type Gizmo = 'translate' | 'rotate' | 'scale';
 
@@ -37,11 +38,6 @@ export interface TopoSetupProps {
   scratch?: boolean;
 }
 
-const num = (v: string, def: number) => {
-  const x = parseFloat(v.replace(',', '.'));
-  return Number.isFinite(x) ? x : def;
-};
-
 export function TopoSetupPanel(p: TopoSetupProps) {
   const s = p.setup;
   const set = (patch: Partial<TopoSetup>) => p.onChange({ ...s, ...patch });
@@ -65,8 +61,8 @@ export function TopoSetupPanel(p: TopoSetupProps) {
         <div class="gd-group">
           <span class="gd-label">{t('topo.setup.rMin')} <Info text={t('topo.setup.rMinHelp')} /></span>
           <label class="gd-inline">
-            <input type="number" min={0.2} step={0.1} value={s.rMin ?? ''} placeholder={t('topo.setup.auto')} disabled={p.disabled}
-              onChange={(e) => { const v = (e.target as HTMLInputElement).value; set({ rMin: v === '' ? null : Math.max(0.2, num(v, 1.5)) }); }} /> mm
+            <NumField min={0.2} step={0.1} value={s.rMin} placeholder={t('topo.setup.auto')} disabled={p.disabled}
+              onCommit={(v) => set({ rMin: v })} onClear={() => set({ rMin: null })} /> mm
           </label>
         </div>
       <div class="gd-group">
@@ -112,10 +108,10 @@ export function TopoSetupPanel(p: TopoSetupProps) {
           <span class="gd-label">{t('topo.setup.weights')} <Info text={t('topo.setup.weightsHelp')} /></span>
           {p.caseNames.map((n, c) => (
             <label key={c} class="gd-inline">{t('topo.setup.case', { n })}
-              <input type="number" min={0} step={0.5} value={s.weights[c] ?? 1} disabled={p.disabled} onChange={(e) => {
+              <NumField min={0} step={0.5} value={s.weights[c] ?? 1} disabled={p.disabled} onCommit={(v) => {
                 const w = [...s.weights];
                 while (w.length < p.caseNames.length) w.push(1);
-                w[c] = Math.max(0, num((e.target as HTMLInputElement).value, 1));
+                w[c] = v;
                 set({ weights: w });
               }} />
             </label>
@@ -151,8 +147,8 @@ export function TopoSetupPanel(p: TopoSetupProps) {
         </label>
         {s.keep.auto && p.advanced && (
           <label class="gd-inline gd-sub">{t('topo.setup.thickness')}
-            <input type="number" min={0.1} step={0.5} value={s.keep.autoThickness ?? ''} placeholder={t('topo.setup.oneVoxel')} disabled={p.disabled}
-              onChange={(e) => { const v = (e.target as HTMLInputElement).value; set({ keep: { ...s.keep, autoThickness: v === '' ? null : Math.max(0.1, num(v, 1)) } }); }} /> mm
+            <NumField min={0.1} step={0.5} value={s.keep.autoThickness} placeholder={t('topo.setup.oneVoxel')} disabled={p.disabled}
+              onCommit={(v) => set({ keep: { ...s.keep, autoThickness: v } })} onClear={() => set({ keep: { ...s.keep, autoThickness: null } })} /> mm
           </label>
         )}
         <div class="row gd-row">
@@ -164,9 +160,8 @@ export function TopoSetupPanel(p: TopoSetupProps) {
         {p.keepTool && <small class="muted">{t('topo.setup.keepPickHint')}</small>}
         {nFaces > 0 && p.advanced && (
           <label class="gd-inline gd-sub">{t('topo.setup.keepDepth')}
-            <input type="number" min={0} step={0.5} value={s.keep.faces[nFaces - 1].thickness} disabled={p.disabled}
-              onChange={(e) => {
-                const d = Math.max(0, num((e.target as HTMLInputElement).value, 1));
+            <NumField min={0} step={0.5} value={s.keep.faces[nFaces - 1].thickness} disabled={p.disabled}
+              onCommit={(d) => {
                 set({ keep: { ...s.keep, faces: s.keep.faces.map((f) => ({ ...f, thickness: d })) } });
               }} /> mm
           </label>
@@ -214,8 +209,8 @@ export function TopoSetupPanel(p: TopoSetupProps) {
             </label>
             {!!s.avoid.clear && (
               <label class="gd-inline gd-sub">{t('topo.setup.clearanceDepth')}
-                <input type="number" min={0.5} step={1} value={s.avoid.clear} disabled={p.disabled} data-gd-clear-depth
-                  onChange={(e) => set({ avoid: { ...s.avoid, clear: Math.max(0.5, num((e.target as HTMLInputElement).value, 10)) } })} /> mm
+                <NumField min={0.5} value={s.avoid.clear} disabled={p.disabled} data-gd-clear-depth
+                  onCommit={(v) => set({ avoid: { ...s.avoid, clear: v } })} /> mm
               </label>
             )}
           </>
@@ -253,8 +248,8 @@ function BoxBounds(p: { space: BoxSpace; bbox: BBox | null; disabled: boolean; o
       </div>
       {auto ? (
         <label class="gd-inline">{t('topo.setup.offset')}
-          <input type="number" min={0} step={1} value={space.offset} disabled={p.disabled} data-box-offset
-            onChange={(e) => p.onChange({ kind: 'box', offset: Math.max(0, num((e.target as HTMLInputElement).value, 5)) })} /> mm
+          <NumField min={0} value={space.offset} disabled={p.disabled} data-box-offset
+            onCommit={(v) => p.onChange({ kind: 'box', offset: v })} /> mm
         </label>
       ) : (
         <table class="gd-bounds">
@@ -265,9 +260,8 @@ function BoxBounds(p: { space: BoxSpace; bbox: BBox | null; disabled: boolean; o
                 <th>{a}</th>
                 {([0, 1] as const).map((side) => (
                   <td key={side}>
-                    <input type="number" step={1} value={r1(side ? hi[d] : lo[d])} disabled={p.disabled} data-box-bound={`${a}${side ? 'max' : 'min'}`}
-                      onChange={(e) => {
-                        const v = num((e.target as HTMLInputElement).value, side ? hi[d] : lo[d]);
+                    <NumField digits={1} value={side ? hi[d] : lo[d]} disabled={p.disabled} data-box-bound={`${a}${side ? 'max' : 'min'}`}
+                      onCommit={(v) => {
                         const nlo = lo.slice() as Vec3, nhi = hi.slice() as Vec3;
                         if (side) nhi[d] = Math.max(v, nlo[d] + 1); else nlo[d] = Math.min(v, nhi[d] - 1);
                         p.onChange({ ...space, min: nlo, max: nhi });

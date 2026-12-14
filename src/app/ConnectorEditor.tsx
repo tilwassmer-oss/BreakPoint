@@ -8,6 +8,7 @@ import type { Vec3 } from '../core/mesh';
 import { t } from '../i18n';
 import { Info } from './Info';
 import { Icon } from './icons';
+import { NumField } from './NumField';
 
 const AX = ['X', 'Y', 'Z'] as const;
 /** rotation that turns the eye's local y axis into the axis d */
@@ -29,17 +30,11 @@ export function exampleConnectors(): Connector[] {
   return [eye(0, 20), eye(0, -20), eye(70, 0)];
 }
 
-const num = (v: string, def: number) => {
-  const x = parseFloat(v.replace(',', '.'));
-  return Number.isFinite(x) ? x : def;
-};
-
 function NumIn(p: { label: string; value: number; min?: number; onSet: (v: number) => void; disabled: boolean; data?: string }) {
   return (
     <label class="conn-num">
       <span>{p.label}</span>
-      <input type="number" step={1} min={p.min} value={Math.round(p.value * 100) / 100} disabled={p.disabled} data-conn-field={p.data}
-        onChange={(e) => { const v = num((e.target as HTMLInputElement).value, p.value); p.onSet(p.min != null ? Math.max(p.min, v) : v); }} />
+      <NumField value={p.value} min={p.min} disabled={p.disabled} data-conn-field={p.data} onCommit={p.onSet} />
     </label>
   );
 }

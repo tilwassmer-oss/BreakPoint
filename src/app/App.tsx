@@ -57,6 +57,7 @@ import { bandLevels, convergenceBand } from '../core/convergence';
 import {
   ADVANCED_FIELDS, autoRange, axisRange, BASIC_FIELDS, deformScale, displayExcluded, nodeLookup, probeValues, sectionView, surfaceView, type FieldContext, type Probe,
 } from './resultView';
+import { NumField } from './NumField';
 import { loadLimits, loadMaterials, saveLimits, saveMaterials, validMaterial } from './storage';
 
 type LoadShape = 'face' | 'point' | 'circle';
@@ -1986,15 +1987,15 @@ export function App() {
         <div class="load">
           {ld.kind === 'torque' && ld.shape === 'face' ? (
             <>
-              <input type="number" step={0.1} value={ld.torqueNm} aria-label={t('load.torque')}
-                onInput={(e) => updLoad(ld.id, { torqueNm: +(e.target as HTMLInputElement).value || 0 })} />
+              <NumField step={0.1} digits={4} value={ld.torqueNm} aria-label={t('load.torque')}
+                onCommit={(v) => updLoad(ld.id, { torqueNm: v })} />
               <span>N·m</span>
               <Info text={t('load.torqueHelp')} />
             </>
           ) : (
             <>
-              <input type="number" min={0} step={0.1} value={+(ld.kg * forceFactor).toFixed(4)} aria-label={t('load.amount')}
-                onInput={(e) => updLoad(ld.id, { kg: Math.max(0, +(e.target as HTMLInputElement).value || 0) / forceFactor })} />
+              <NumField min={0} step={0.1} digits={4} value={ld.kg * forceFactor} aria-label={t('load.amount')}
+                onCommit={(v) => updLoad(ld.id, { kg: v / forceFactor })} />
               <span>{unitK === 'N' ? 'N' : t('bc.kg')}</span>
               <select value={ld.dir} title={t('bc.direction')} aria-label={t('bc.direction')}
                 onChange={(e) => updLoad(ld.id, { dir: (e.target as HTMLSelectElement).value as DirKey })}>
@@ -2054,8 +2055,7 @@ export function App() {
             <div class="row sel-opts">
               {selMode === 'brush' && (
                 <label class="num">{t('sel.diameter')}
-                  <input type="number" min={0.5} step={1} value={brushD}
-                    onInput={(e) => { const v = parseFloat((e.target as HTMLInputElement).value); if (v > 0) setBrushD(v); }} /> mm
+                  <NumField min={0.5} value={brushD} onCommit={setBrushD} /> mm
                 </label>
               )}
               <button class={`small ${eraser ? 'on' : ''}`} aria-pressed={eraser} onClick={() => setEraser(!eraser)}>
@@ -2306,12 +2306,10 @@ export function App() {
               {advanced ? (
                 <>
                   <label class="num">{t('print.walls')}
-                    <input type="number" min={0.2} max={10} step={0.1} value={fill.wall}
-                      onChange={(e) => { const v = parseFloat((e.target as HTMLInputElement).value); if (v > 0) setFill({ ...fill, wall: v }); }} /> mm
+                    <NumField min={0.2} max={10} step={0.1} value={fill.wall} onCommit={(v) => setFill({ ...fill, wall: v })} /> mm
                   </label>
                   <label class="num">{t('print.infill')}
-                    <input type="number" min={0} max={100} step={5} value={Math.round(fill.infill * 100)}
-                      onChange={(e) => { const v = parseFloat((e.target as HTMLInputElement).value); if (v >= 0 && v <= 100) setFill({ ...fill, infill: v / 100 }); }} /> %
+                    <NumField min={0} max={100} step={5} digits={0} value={Math.round(fill.infill * 100)} onCommit={(v) => setFill({ ...fill, infill: v / 100 })} /> %
                   </label>
                 </>
               ) : (
@@ -2405,7 +2403,7 @@ export function App() {
         {advanced && tool === 'circle' && (
           <label class="load">
             {t('load.diameter')}
-            <input type="number" min={0.1} step={1} value={circleD} onInput={(e) => setCircleD(Math.max(0.1, +(e.target as HTMLInputElement).value || 0))} />
+            <NumField min={0.1} value={circleD} onCommit={setCircleD} data-circle-d />
             mm
           </label>
         )}
@@ -2866,10 +2864,10 @@ function VecInput(p: { label: string; value: Vec3; unit?: string; help?: string;
     <div class="load vec">
       <span class="muted">{p.label}</span>
       {[0, 1, 2].map((k) => (
-        <input type="number" step={p.unit ? 1 : 0.1} value={p.value[k]} aria-label={`${p.label} ${'xyz'[k]}`}
-          onInput={(e) => {
+        <NumField step={p.unit ? 1 : 0.1} digits={3} value={p.value[k]} aria-label={`${p.label} ${'xyz'[k]}`}
+          onCommit={(x) => {
             const v = [...p.value] as Vec3;
-            v[k] = +(e.target as HTMLInputElement).value || 0;
+            v[k] = x;
             p.onChange(v);
           }} />
       ))}
@@ -2931,8 +2929,8 @@ function MaterialTable(props: {
                       {fields.map((f) => (
                         <td>
                           {f.key === 'layer' && m.category !== 'plastic' ? <span class="muted">–</span> : (
-                            <input type="number" step={f.step} value={shown(m, f.key)}
-                              onChange={(e) => update(m.id, f.key, +(e.target as HTMLInputElement).value)} />
+                            <NumField step={f.step} digits={4} value={shown(m, f.key)}
+                              onCommit={(v) => update(m.id, f.key, v)} />
                           )}
                         </td>
                       ))}
@@ -2960,10 +2958,10 @@ function MaterialTable(props: {
             <p class="help">{t('material.strength')} <Info text={t('material.strengthHelp')} /> · {t('material.reduction')} <Info text={t('material.reductionHelp')} /> · {t('material.elongation')} <Info text={t('material.elongationHelp')} /> · {t('material.compression')} <Info text={t('material.compressionHelp')} /></p>
             <h3>{t('limits.title')} <Info text={t('limits.help')} /></h3>
             <div class="row">
-              <label>{t('limits.green')} <input type="number" step={0.1} min={0.1} value={props.limits.green}
-                onChange={(e) => { const g = +(e.target as HTMLInputElement).value; if (g > 0 && g >= props.limits.yellow) props.onLimits({ ...props.limits, green: g }); }} /></label>
-              <label>{t('limits.yellow')} <input type="number" step={0.1} min={0.1} value={props.limits.yellow}
-                onChange={(e) => { const y = +(e.target as HTMLInputElement).value; if (y > 0 && y <= props.limits.green) props.onLimits({ ...props.limits, yellow: y }); }} /></label>
+              <label>{t('limits.green')} <NumField step={0.1} min={Math.max(0.1, props.limits.yellow)} value={props.limits.green}
+                onCommit={(g) => props.onLimits({ ...props.limits, green: g })} /></label>
+              <label>{t('limits.yellow')} <NumField step={0.1} min={0.1} max={props.limits.green} value={props.limits.yellow}
+                onCommit={(y) => props.onLimits({ ...props.limits, yellow: y })} /></label>
             </div>
           </>
         )}
