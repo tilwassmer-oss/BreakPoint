@@ -201,6 +201,12 @@ The multigrid-preconditioned CG of the analysis (`core/fem.ts`):
   thin member at a density contrast of 10⁹ badly; on the bracket they needed 1.7× more CG iterations (7 507 vs. 4 314 over 150 iterations).
 - Mode B keeps the averaged coarse levels: it swings around the stress limit at β = 8, and its end point depends
   on small solver differences (see §10).
+- **WebAssembly SIMD kernels (`core/wasmkernel.ts`).** Both element kernels also exist as WebAssembly with f64x2
+  SIMD, generated at run time: the fine kernel with K1 as constants (0.090 against 0.156 µs per element), the
+  Galerkin kernel with each element's matrix in the module's memory (0.244 against 0.507 µs). Levels below 4 000
+  elements and browsers without WebAssembly SIMD keep the JS kernels; the results agree to round-off. A whole run of
+  the bracket (25 000 voxels, 30 iterations, one thread) takes 32.8 s instead of 47.4 s. This is the same solver as
+  the strength check, so the check profits too.
 - Warm start: each displacement and adjoint solve starts from the previous iteration's solution.
 - Adaptive tolerance: 1e-3 for β ≤ 2, 1e-4 above, 1e-6 for the full part and the final design.
 

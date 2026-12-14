@@ -160,16 +160,22 @@ aufgebaut – 1 Modell, 2 Material, 3 Halterungen, 4 Lasten –, das Generative 
   Anschluss), 2 Halterungen und 3 Lasten auf deren Flächen (Last-Werkzeuge Fläche · Kreis · Punkt · Pinsel),
   4 **Bauraum & Freiraum** (Box um die Anschlüsse + Rand oder eigene Grenzen; Freiraum-Boxen/-Zylinder und vor
   Halterungs- und Lastflächen, damit Bohrungen frei bleiben; eigene Körper als Bauraum oder Freiraum nur in
-  Advanced), 5 **Ziel & Material**: „Stärke vorgeben“ (Sicherheitsfaktor – so wenig Material wie möglich)
-  oder „Masse vorgeben“ (Gramm – so steif wie möglich mit dieser Masse; erreicht auf wenige Prozent genau),
-  6 **Vorschläge & Berechnen** → Galerie mit nachgerechneter Masse und Sicherheit. Alternativ ein ganzes
-  vorhandenes Teil als Bauraum. Essential: 3–6 Vorschläge mit demselben Ziel aus verschiedenen Startformen;
-  Advanced: zweite Stegdicke, mehrere Materialien, **Vielfalt** (Zufalls-Startfeld, Lastfall-Gewichte,
-  Symmetrie, Bauraum aus einem Latin-Hypercube; spätere Vorschläge werden von früheren weggedrückt). Die
-  Galerie fasst gleiche Formen (IoU ≥ 0,8 der Voxel mit ρ̄ ≥ 0,5) zu Gruppen zusammen und zeigt je Gruppe einen
-  Vertreter („+n ähnliche“). **Erkunden:** Filter (Mindest-SF, nur Pareto-Front), Vergleich von bis zu 3
-  Vorschlägen nebeneinander, „Von hier weiter“ (neuer Vorschlag mit anderem Ziel, startet von dieser Form),
-  „Fein nachrechnen“ und **erst grob, dann fein** mit Zeitschätzung vorab. Stand, Messwerte und Plan:
+  Advanced), 5 **Reihe berechnen**: eine grobe **Volumen-Reihe** – dieselbe Aufgabe mit 8 Materialmengen
+  von viel zu wenig (45 % → 3 % des Bauraums), jede Stufe startet von der Form der vorigen. Danach schiebst du
+  mit einem Regler durch die Stufen und siehst Gewicht, geschätzte Sicherheit (grob) und Steifigkeit, dazu ein
+  Diagramm Gewicht–Sicherheit mit deinem Ziel-SF; rot heißt „zu schwach“. **Material und Ziel-SF wählst du
+  erst hier** (das Material rechnet Masse und Sicherheit nur um, die Form bleibt gleich). „Diese Form fein
+  rechnen“ rechnet die gewählte Stufe auf dem feinen Raster von ihrer Form aus und prüft sie normal nach.
+  Advanced behält unter **„Gezielt rechnen“** den Weg mit fester Vorgabe: „Stärke vorgeben“
+  (Sicherheitsfaktor – so wenig Material wie möglich) oder „Masse vorgeben“ (Gramm – so steif wie möglich mit
+  dieser Masse), Vorschläge → Galerie mit nachgerechneter Masse und Sicherheit; zweite Stegdicke, mehrere
+  Materialien, **Vielfalt** (Zufalls-Startfeld, Lastfall-Gewichte, Symmetrie, Bauraum aus einem
+  Latin-Hypercube; spätere Vorschläge werden von früheren weggedrückt). Alternativ ein ganzes vorhandenes
+  Teil als Bauraum. Die Galerie fasst gleiche Formen (IoU ≥ 0,8 der Voxel mit ρ̄ ≥ 0,5) zu Gruppen zusammen
+  und zeigt je Gruppe einen Vertreter („+n ähnliche“). **Erkunden:** Filter (Mindest-SF, nur Pareto-Front),
+  Vergleich von bis zu 3 Vorschlägen nebeneinander, „Von hier weiter“ (neuer Vorschlag mit anderem Ziel,
+  startet von dieser Form), „Fein nachrechnen“ und **erst grob, dann fein** mit Zeitschätzung vorab. Stand,
+  Messwerte und Plan:
   `docs/generative-design.md`.
 - **Zahlenfelder** nehmen freie Eingaben an (leer, Minus, Komma); übernommen wird bei Enter oder beim
   Verlassen des Felds, Unsinn springt auf den alten Wert zurück, ↑/↓ ändern schrittweise.
@@ -239,7 +245,8 @@ node e2e/topo.mjs http://localhost:4173/ /tmp       # Topologieoptimierung + Nac
 node e2e/gen.mjs http://localhost:4173/ /tmp        # Generatives Design, Galerie, Projekt (ca. 10 min)
 node e2e/genexplore.mjs http://localhost:4173/ /tmp # Vielfalt, Gruppen, Filter, Vergleich, Von hier weiter, Überhang, Projekt v4
 node e2e/genscratch.mjs http://localhost:4173/ /tmp # Generatives Design von Null: Anschlüsse, Bauraum-Box, Massenvorgabe, Studie, Projekt; Topo ohne Bauraum
-node e2e/genflow.mjs http://localhost:4173/ /tmp    # Ablauf Generatives Design: Zahlenfelder, Objektauswahl beim Import, Werkzeuge, Ziel
+node e2e/genflow.mjs http://localhost:4173/ /tmp    # Ablauf Generatives Design: Zahlenfelder, Objektauswahl beim Import, Werkzeuge, Reihe / Gezielt rechnen
+node e2e/gensweep.mjs http://localhost:4173/ /tmp   # Volumen-Reihe: Regler, Material danach, Feinrechnung der gewählten Stufe, Projekt (ca. 4 min)
 ```
 
 Deployment: GitHub Actions (`.github/workflows/ci.yml`) testet jeden Push und veröffentlicht den
@@ -262,6 +269,8 @@ Default-Branch auf GitHub Pages (Repo-Einstellung *Pages → Source: GitHub Acti
 | Schichthaftung | Normal-/Schubspannung auf der Schichtebene: √(max(σn,0)² + 3τ²) ≤ σ_zul·Schichtfaktor (Schubfestigkeit der Fuge = Zugfestigkeit/√3) | `src/core/tensor.ts` |
 | Löser | matrixfreies CG, vorkonditioniert mit geometrischem Multigrid (V-Zyklus, Chebyshev-Glätter, dichte Cholesky auf grobem Gitter); Element-Kernel zur Laufzeit generiert. Alle Lastfälle und das Eigengewicht werden zusammen als **Block-CG** (O'Leary) gelöst: gemeinsamer Suchraum, je rechter Seite 20–35 % weniger Iterationen (Winkel 100k Würfel: 1 Lastfall + Eigengewicht 10,3 → 8,1 s, 3 Lastfälle + Eigengewicht 18,3 → 13,1 s, gleiche Ergebnisse). Bei fast abhängigen Lasten (z. B. zweimal dieselbe Fläche) bricht der Block ab und die Spalten werden einzeln fertig gerechnet | `src/core/fem.ts` |
 | Mehrkern | Die Element-Schleife von K·x läuft auf bis zu 8 Threads (SharedArrayBuffer + Atomics): die z-Schichten werden in 2·P Blöcke geteilt, gerade und ungerade Blöcke in zwei Phasen – so schreiben zwei Threads nie denselben Knoten. Braucht eine cross-origin-isolierte Seite: Vite sendet COOP/COEP selbst, auf GitHub Pages ergänzt `public/coi-sw.js` sie (einmaliges Neuladen beim ersten Besuch). Sonst ein Thread, gleiches Ergebnis. 200k Würfel, 4 Kerne: 9,4 s statt 17,4 s. Ebenso verteilt: die Elementschleifen der nichtlinearen Rechnung (Kräfte, Tangente, α-Kondensation) und K_σ beim Knicken – als reine Funktionen in `nlkernels.ts`, Daten in SharedArrayBuffers, plastische Slots atomar vergeben. Winkel 95k Würfel, plastisch + groß + Knicken, 4 Kerne: 287 s → 147 s. `?threads=1` erzwingt einen Thread | `src/core/parallel.ts`, `src/core/nlkernels.ts`, `src/worker/pool.ts` |
+| WASM-SIMD | Der Element-Kernel von K·x läuft als WebAssembly mit 128-bit-SIMD (zwei Zahlen je Befehl): das Modul wird zur Laufzeit Byte für Byte erzeugt (keine Abhängigkeit, kein Build-Schritt), feine Ebenen mit der Einheits-Elementmatrix als Konstanten, Galerkin-Grobebenen mit einer 24×24-Matrix je Element direkt im WASM-Speicher; die Pool-Threads rechnen auf geteiltem WebAssembly-Speicher. Ohne WASM-SIMD (oder unter 4000 Elementen) der JS-Kernel, Ergebnisse gleich bis auf Rundung. Halter 25k Voxel, 30 Iterationen, 1 Thread: 47,4 → 32,8 s; Topologie-e2e im Browser: 251 → 193 s. `?wasm=0` schaltet zum Vergleich ab | `src/core/wasmkernel.ts`, `src/core/fem.ts` |
+| Parallele Läufe | Die grobe Volumen-Reihe läuft in zwei verschränkten Ketten (Stufen 0, 2, 4, … und 1, 3, 5, …) in zwei Workern, die Threads geteilt – auf dem groben Raster bringt der Thread-Pool allein nur ~10 %. Variantenstudien rechnen unabhängige Vorschläge (andere Materialien/Stegdicken, die Feinrunde) ab 4 Kernen zu zweit; Vorschläge mit Abstand zu früheren warten auf diese (gleiche Ergebnisse wie nacheinander). Reihe im Browser: 108 → 67 s. `?lanes=1` rechnet zum Vergleich nacheinander | `src/app/App.tsx`, `src/core/gen/variants.ts` |
 | Spannungen | Gauß-Punkt-Spannungen auf Knoten extrapoliert und gemittelt, ein Durchgang tangentialer Glättung an der Oberfläche (dämpft Treppenstufen-Artefakte; nie über die Wanddicke hinweg, damit 1-Voxel-Wände ihre Biegespannung behalten) | `src/core/analysis.ts` |
 | Feinrechnung an der Schwachstelle | Nach der Hauptrechnung wird ein Würfel von ±5 Voxeln um die am stärksten ausgelastete Stelle (Hüllkurve aller Lastfälle) mit einem Drittel der Voxelgröße neu voxelisiert und als **Submodell** gerechnet: auf den Schnittflächen die trilinear interpolierten Verschiebungen der Hauptrechnung (u = u_D, rechte Seite f − K·u_D), innen Eigengewicht und alle Lastfälle zusammen im Block-CG. Bewertet wird nur das Innere (ein grober Voxel Abstand zu den Schnittflächen); dort ersetzen die feinen Knoten die groben, auch für Was-wäre-wenn, Materialtausch und Skalieren. Die Anzeigepunkte im Bereich nehmen den höchstbelasteten feinen Oberflächenknoten ihres Umfelds (sonst würde eine schmale Kerbspitze weggemittelt). Liegt eine Halterung oder Last im Bereich, entfällt die Feinrechnung (Details zeigen den Grund). Lochplatte 100×40×5, Bohrung r = 5 unter Zug: grob 23,8 MPa, verfeinert 31,4 MPa, überall gleich fein gerechnet 30,2 MPa; Mehraufwand ≈ 0,4–1 s. Advanced: abschaltbar | `src/core/submodel.ts` |
 | Knicken | lineare Eigenwert-Knickanalyse je Lastfall (standardmäßig an, Advanced abschaltbar): kleinster Lastfaktor λ_cr mit (K + λ K_σ) φ = 0, K_σ = Anfangsspannungsmatrix aus den Elementmittelspannungen des Lastfalls. Gelöst als größter Eigenwert von −K_σ φ = μ K φ mit LOBPCG (ein Vektor, K-orthonormal), vorkonditioniert mit einem Multigrid-V-Zyklus – keine inneren Lösungen, ≈ +30 % Rechenzeit. Zulässig = λ_cr × Abminderung, geht als weiteres Kriterium in Sicherheitsfaktor, Grenzlast und Empfehlung ein; λ_cr skaliert mit E (Materialwechsel) und mit der Last. Knickform als Ansicht. Eigengewicht nicht in K_σ | `src/core/buckling.ts` |
@@ -382,10 +391,14 @@ Projektdatei-Round-Trip und Vollständigkeit der Übersetzungen (DE/EN).
   Abminderung. Die nichtlineare Rechnung mit großen Verformungen erfasst Stabilitätsversagen direkt (Kollaps).
 - Nichtlineare Rechnung dauert ein Vielfaches der linearen (je Lastschritt mehrere Newton-Iterationen).
 - Laufzeit (Desktop): Schnell ≈ 5 s, Genau ≈ 30–60 s.
+- Volumen-Reihe (Generatives Design): grobe Vorschau mit etwa einem Drittel der Voxel; die Sicherheit je Stufe ist
+  eine Schätzung aus der Spitzenspannung (gegen die Nachrechnung 0,78–0,97 ×) und wird erst nach „fein rechnen“
+  normal geprüft; keine Fertigungsregeln, Material isotrop.
 
 ## Noch nicht enthalten
 Anisotrope Steifigkeit, Kontakt/Abheben, mitgerechnete Umgebungskörper, Ermüdung, TPU,
-STEP-/Bericht-Export der Ergebnisse.
+STEP-/Bericht-Export der Ergebnisse. Für später notiert: Rechnen auf der Grafikkarte (WebGPU) und
+KI-basierte generative Modelle.
 
 ## Lizenzen
 three.js (MIT), Preact (MIT), occt-import-js (LGPL-2.1, OpenCascade) – siehe `node_modules/*/LICENSE`.

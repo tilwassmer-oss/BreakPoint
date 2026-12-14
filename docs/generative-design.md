@@ -213,6 +213,9 @@ The generative design now follows the steps the user asked for:
 | 5 Ziel & Material | "Stärke vorgeben" or "Masse vorgeben", then the material | Strength: safety factor (mode B, least material that reaches it). Mass: a budget in g (mode A, stiffest shape with that mass). |
 | 6 Vorschläge & Berechnen | Number of proposals, run | Essential: 3–6 proposals with the same goal, from different random starts, pushed apart by the similarity penalty (`ESSENTIAL_DIV`). Advanced: thickness, materials, shape variety. |
 
+Since the volume series (§2d) Essential ends with step 5 "Reihe berechnen"; steps 5 and 6 above live on in Advanced
+under "Gezielt rechnen".
+
 **Mass budget.** `TopoOptions.massG` replaces the share: after voxelising, `share = massG / (ρ · V_space)` with the
 same `V_space` that the result reports as `domainMassG` (keep-free cells excluded, connectors included). Outside
 5–95 % the run clamps and says so (`massLow` / `massHigh`). Before the run the goal step shows an estimate of the
@@ -240,6 +243,72 @@ step. A controlled `<input type=number>` rewrote its text on every render, so a 
 typed (the user's report). Cheap values (diameters, load amounts, vectors) use `live`: every valid draft is taken over
 while typing, because a click into the 3D view does not take the focus from the field (found by `e2e/advanced.mjs`:
 the circle load kept the old diameter).
+
+## 2d. Volume series ("Reihe", essential flow)
+
+**Why.** Users found it hard to judge how much material can go before a shape becomes useless. Instead of asking for
+a goal first, Essential now computes a coarse **series** of the same task from much to little material; the user
+scrubs through it, sees mass, estimated safety factor and stiffness per step, and picks one to compute fine. Goal,
+material and number of proposals moved out of the flow: material and wanted SF are chosen on the series; Advanced keeps
+"Stärke / Masse vorgeben" under "Gezielt rechnen".
+
+**Method** (`sweepTopology` in `core/analysis.ts`, `GenSweep.tsx`).
+
+- Mode A (stiffest shape for a material share). Grid, levels, tags and loads are built once; the steps run on the
+  same levels. 8 shares from 45 % to 3 % of the design region (geometric, `sweepFractions`; kept connector cells
+  count on top: share = keep + f · (1 − keep)).
+- **Continuation:** each step starts from the previous design (field start, projection from β = 4), with the previous
+  displacements as the CG start and the full-part compliance shared. First step 80 design iterations, later ones 40.
+- Coarse grid: a third of the voxels of the normal run (`SWEEP_COARSE`); the series stops after a step that is not
+  one piece.
+- **SF estimate per step:** the peak of ρ̄^0.5 · σ_eq (relaxed centre stress, Raghava with the material's ratio of
+  compressive to tensile strength; von Mises for r = 1) over the stress elements and all load cases. Mode A's shape
+  does not depend on E, so the peak is independent of the material: SF ≈ 0.85 · σ_allow / peak, mass = share ×
+  density. The peaks are kept for every distinct ratio r of the material list, so changing the material afterwards
+  only rescales the numbers. The factor 0.85 is calibrated against the normal check of the extracted shape (below).
+- **Fine run:** "Diese Form fein rechnen" adds a variant `continueFrom(step, fine)`: normal grid, start from the
+  step's shape, then the normal check (`checkRun`). The steps themselves are previews; the coarse-then-fine round of
+  the variant study leaves them alone.
+
+**Measurements.**
+
+Continuation against independent runs (three-eye bracket from nothing, 5 880 voxels, absolute shares 0.5 → 0.1,
+Node, one thread):
+
+| | Series (continuation) | Independent (80 iterations each) |
+|---|---|---|
+| Time for all steps | 156 s | 306 s |
+| Stiffness at share 0.22 | 0.132 | 0.120 |
+| Stiffness at 0.17 | 0.051 | 0.030 |
+| Stiffness at 0.13 | 0.0066 | 0.0006 |
+| Share 0.10 | not one piece | not one piece |
+
+The continuation is twice as fast and finds stiffer shapes at small shares (an independent run from a uniform field
+at 13 % ends in thin, barely connected members). On the beam of `tests/gensweep.test.ts` the last step is at least
+95 % as stiff as an independent run with 100 iterations, with fewer than 2.2× the iterations of that one run for all
+four steps.
+
+SF estimate against the check (three steps of the bracket, checked at half the voxel edge): ratio check / estimate
+before the factor 0.90, 0.905, 0.78 → factor 0.85. In the browser (`e2e/gensweep.mjs`, bracket from nothing, 5 kg)
+the lightest step: estimate 12.0, fine run checked **11.7** (0.97).
+
+Coarse → fine (same step, 8 448 → 26 320 voxels): mass 24.2 g → 25.3 g (+4.7 %), SF 12.0 → 11.7. Node: share 0.052
+both, solid mass 25.2 → 25.4 g.
+
+Material afterwards (PLA → PETG in the browser): mass × 1.024 (density 1.27 / 1.24), SF × 0.906, shape (thumbnail)
+unchanged. ν differs between materials (0.30–0.38); the shape is computed with the series' material.
+
+Series in the browser (8 steps): masses 225 → 156 → 110 → 78 → 56 → 41 → 32.5 → 24.2 g, estimated SF 50.7 → 12.0,
+all one piece. With the test load (5 kg) every step holds SF 2; the panel then marks the lightest step as "leichteste,
+die reicht". Time: 108 s in one worker, **67 s** in two parallel chains (§6).
+
+**Bug found by the e2e test.** The first browser run opened a 42 g design after "fein rechnen" on a 24 g step. The
+fine run itself was right (share 0.051, checked by intercepting the worker message); the coarse-then-fine round of
+`runStudy` then treated the series steps as coarse proposals and computed further steps fine, and the last of those
+was opened. Fixed in `fineCandidates` (steps are skipped) and covered in `tests/genvariants.test.ts`.
+
+**Honesty in the UI:** "Grobe Vorschau: Auflösung grob, Sicherheitsfaktor geschätzt, keine Fertigungsregeln, Material
+isotrop gerechnet (Druckrichtung erst in der Prüfung)" under the series; SF values are shown as "≈ 12" with "SF (grob)".
 
 ## 3. Diversity (phase 2)
 
@@ -384,7 +453,57 @@ coarsest level, refreshed every iteration, is below 1 %.
 - The Galerkin levels run on one thread. Levels below 6 000 elements already did (`MIN_ELEMENTS` in the pool),
   and level 1 of a typical run (25–35 000 voxels) has about 4 000 elements.
 - Larger steps that are still open: Galerkin levels in parallel for large runs, Galerkin also in the normal check
-  (memory: 576 numbers per coarse element), WASM SIMD for the kernels, GPU (on hold by request).
+  (memory: 576 numbers per coarse element), GPU (moved to later by request). WASM SIMD: done, see below.
+
+### Volume series round: WASM SIMD and several cores
+
+The user asked for more speed "whatever it may be". Baseline before this round (Node, one thread, bracket 25 000
+voxels, 60 iterations): 111.6 s, 1.86 s per design iteration; 70 % in the generated element kernel, Chebyshev 8 %,
+V-cycle 5 %, Galerkin assembly 4 %, coarsest factorisation 3.6 %. Fine kernel 0.163 µs, Galerkin kernel 0.507 µs
+per element.
+
+**WASM SIMD** (`core/wasmkernel.ts`). The element kernels as WebAssembly with 128-bit SIMD, two f64 per instruction.
+The module is encoded byte by byte at run time (no toolchain, no dependency): the fine kernel with the entries of
+the unit element matrix as constants (288 f64x2 multiply-adds per element), the Galerkin kernel generic, with each
+element's 24×24 matrix in the module's memory (galerkinLevel writes it there, no copy per product). The pool threads
+instantiate the kernel on a shared WebAssembly memory. Levels below 4 000 elements keep the JS kernel (compiling costs
+more than it saves); without WebAssembly SIMD everything stays JS.
+
+| Measure | JS | WASM SIMD |
+|---|---|---|
+| Fine kernel (24 000 elements, Node) | 0.156 µs/el | 0.090 µs/el (×1.73) |
+| Galerkin kernel (6 144 elements) | 0.507 µs/el (unrolled JS, P0) | 0.244 µs/el (×2.1) |
+| Bracket 25 000 voxels, 30 iterations, 1 thread | 47.4 s | **32.8 s (×1.44)**, compliance equal to 3e-12, same CG count |
+| Bracket 60 000 voxels (fine kernel only) | 131.1 s | 99.6 s (×1.32) |
+| Browser `e2e/topo.mjs` (35 496 voxels, 4 threads) | 251 s | **193 s (×1.30)**, same design (63 %, 140 iterations) |
+
+**Several cores.** The pool parallelises the element loop only on levels with ≥ 6 000 elements; on the coarse grid of
+the series it brought little (browser: 120 s with one thread, 108 s with four). Two changes:
+
+| Measure | Before | After |
+|---|---|---|
+| Series, 8 steps, browser (`e2e/gensweep.mjs`) | 108 s (one worker) | **67 s** (two interleaved chains) |
+| Series, Node, three runs side by side | 107 s (one chain) | 64 s (longer of the two chains) |
+| Study of two independent proposals (`gen.mjs` without similarity) | 353 s (`?lanes=1`) | **199 s** (two lanes) |
+| Study whose proposals keep away from each other (`gen.mjs`, `genexplore.mjs`) | 364 s / 381 s | 373 s / 379 s (they wait for each other) |
+
+The chains of the series (steps 0, 2, 4, … and 1, 3, 5, …) each continue from their own previous step; per step the
+stiffness is within 3.5 % of the single chain and still monotone (Node, three-eye bracket):
+
+| Step | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
+|---|---|---|---|---|---|---|---|---|
+| One chain | 0.661 | 0.542 | 0.429 | 0.335 | 0.242 | 0.162 | 0.099 | 0.039 |
+| Two chains | 0.661 | 0.541 | 0.429 | 0.335 | 0.245 | 0.160 | 0.095 | 0.041 |
+
+Study lanes: a proposal that starts from another one or keeps away from the earlier ones of its combination waits for
+them, so the results are the same as in a row (SF 1.90 / 1.93 and 1.91 in both modes). The default diversity
+(similarity on) therefore gains nothing; materials, thicknesses and the fine round run side by side.
+
+**Together, per use case** (browser, this container, 4 cores): the series of 8 steps takes 67 s, the fine run of
+the chosen step 68 s; a single topology optimisation 193 s instead of 251 s. The time estimate of the series is
+pessimistic on a fresh profile (207 s estimated, 67 s measured) and learns the machine's speed after the first run.
+
+**On hold:** WebGPU (the user moved it to later) and neural generative models.
 
 ## 7. Plan
 
@@ -398,6 +517,7 @@ coarsest level, refreshed every iteration, is below 1 %.
 | 5 | Design from nothing: connectors, box design space, free space in front of supports and loads; topology only removes | done |
 | 6 | Shapes that hold together: robust formulation (mode B), connectivity check, island removal, honest check | done |
 | 7 | UI round: step-by-step flow (from nothing by default, object pick on import, goal "Stärke / Masse vorgeben"), tools, number fields | done |
+| 8 | Volume series: P0 baseline, P1 core (`sweepTopology`, peak stress), P2 UI (Essential flow, `GenSweep`, project format, e2e), P3 several cores, P4 WASM SIMD, P5 WebGPU, P6 docs and final check | done, except P5 (moved to later by the user) |
 
 Not planned for now: neural generative models and GPU computation (WebGPU).
 
@@ -461,6 +581,20 @@ Not planned for now: neural generative models and GPU computation (WebGPU).
 | Fix the number fields | All number inputs (26), not only position and size | The same bug was in every controlled number input. |
 | — | Default mass: about 30 % of the full design space (2 significant digits) | A starting value the user sees next to the full mass. |
 
+**Phase 8 (volume series and speed)**
+
+| Plan | Implemented | Reason |
+|---|---|---|
+| 10 steps, 60 % → 8 % | 8 steps, 45 % → 3 % of the design region (geometric) | From nothing, 60 % is a nearly full box and nobody picks it; the interesting range (where the shape starts to fail) lies below 10 %. 8 steps keep the series around a minute. |
+| SF estimate: max von Mises of the solid design | Peak of ρ̄^0.5 · σ_eq (Raghava per material ratio) over the stress elements, × 0.85 | The same relaxed stress as mode B; the factor 0.85 comes from the check of three steps (0.78–0.905). Browser: estimate / check 0.97. |
+| IoU coarse vs fine as a test | Mass and SF of coarse vs fine (+4.7 %, 0.97) | The fine grid differs from the coarse one; mass and checked SF are what the user sees. |
+| Material rescaling vs. a rerun with another material | Measured in the browser (mass × 1.024, SF × 0.906, same thumbnail); not a rerun | Mode A's shape does not depend on E (test: E × 2 gives the same peak and ρ); ν (0.30–0.38) is the only difference and is noted. |
+| Series in k segments, each a full start | Two interleaved chains, each continuing | Segments with a full start lost the continuation (stiffness at 13 %: 0.0066 vs 0.0006); interleaved chains keep it (within 3.5 %). |
+| WASM from hand-written WAT, compiled with `wabt` (dev dependency), `.wasm` committed | Binary encoded at run time in TypeScript | No new dependency and no build step; the K1 constants go into the code like the JS kernel. |
+| WebGPU solver (P5) | Not built | Moved to later by the user. |
+| Goal and number of proposals in Essential | Removed from Essential; Advanced "Gezielt rechnen" keeps goal, lists and diversity | As agreed (Essential: only the series). |
+| — | Fine round skips series steps; opening a series shows its fine run or the suggested step | Bugs found by `e2e/gensweep.mjs` (§2d). |
+
 ## 9. Tests
 
 | Test | Covers |
@@ -478,6 +612,11 @@ Not planned for now: neural generative models and GPU computation (WebGPU).
 | `e2e/apps.mjs` | Three start cards, steps and colours per program, Essential count / Advanced lists, bridges, `?app=gd`. |
 | `e2e/gen.mjs` | Advanced study of two variants, gallery, open a proposal and back, project round trip opened from the check. |
 | `e2e/genexplore.mjs` | Diversity 3 with coarse-then-fine and overhang filter, groups, filters, compare, "Von hier weiter", overhang row, project v4 round trip. |
+| `tests/gensweep.test.ts` | Series on a beam: volumes met, one piece, monotone mass / stiffness / peak, start field; last step vs an independent run (stiffness, iterations); E-independence of shape and peak; relative shares; `peakStress` against the centre stresses. |
+| `tests/wasmkernel.test.ts` | Both WASM modules valid; fine kernel = JS kernel (weights, sub-ranges, empty range) and Galerkin kernel = plain product to 1e-13; matvec, analysis and topology equal with either kernel (fine and Galerkin levels above the WASM threshold); WASM not slower. |
+| `tests/genvariants.test.ts` (series) | `sweepFractions`, `sweepRatios`, `sweepSF` (nearest ratio), `estimateSweep` with chains, `sweepChains` (every step once, ordered), fine round skips series steps. |
+| `tests/project.test.ts` (series) | Series steps with peaks, series data and a fine run survive the round trip; bad series data is dropped. |
+| `e2e/gensweep.mjs` | Essential without goal, series with live progress, slider (mass falls), material afterwards (mass × 1.024, same shape), fine run of the chosen step (mass within −20/+25 %, check done), project round trip with the fine run. |
 
 ## Sources (§2b)
 
