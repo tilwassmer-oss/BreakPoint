@@ -229,6 +229,10 @@ Measured (beam 40 × 6 × 12 mm, box space + 3 mm, PLA, 80 iterations; full spac
 A budget equal to 30 % of the full mass gives bit-for-bit the same densities as the share 0.30
 (`tests/toposetup.test.ts`).
 
+In the browser (`e2e/genscratch.mjs`, bracket from nothing with three bolt eyes, 2.5 mm voxels, PLA): the full space
+estimate shows ≈ 495 g (the voxelised space: 486 g), the budget 123.8 g (25 % of the estimate, 25.5 % of the space); the two proposals came out at 123.5 g and 123.8 g with the checked
+SF 16.7 and 21.7 (186 s for both).
+
 **Number fields.** All 26 number inputs are `NumField` (`src/app/NumField.tsx`): a text field (`inputmode=decimal`)
 whose text is a free draft while it has the focus – empty, "-", "1," are allowed – and that takes the value over on
 Enter or when it is left (clamped); a draft that is not a number goes back to the last value, Escape cancels, ↑/↓
@@ -464,6 +468,7 @@ Not planned for now: neural generative models and GPU computation (WebGPU).
 | `tests/genvariants.test.ts` | Variant list and cap, one goal for all proposals (SF or mass budget, different starts), Pareto front, quantisation. |
 | `tests/toposetup.test.ts` (mass budget) | Budget = share × full mass gives the same densities as the share; grey mass within 2 %, solid within 15 %; hint below 5 %. |
 | `tests/numfield.test.ts` | Drafts with comma, sign, exponent; half-typed drafts; clamping, junk, optional fields; display. |
+| `e2e/genscratch.mjs` | Now also: from nothing without a click, load tool by its data attribute, goal "Masse vorgeben" with 25 % of the full mass, every proposal within 15 % of the budget. |
 | `e2e/genflow.mjs` | From nothing by default, steps, number fields (empty, minus, comma, junk, ↑), two-object file with one taken over, "Fläche wählen", load tools, goal buttons and fields, material in the goal, whole-part path and back. |
 | `tests/genstart.test.ts` | mulberry32, noise volume and seeds, `matchVolume`, resampling, field start, overlap gradient through the chain (finite differences), similarity on a beam, IoU and clustering, common grid, Latin hypercube, diversity sampling. |
 | `tests/topooverhang.test.ts` | Overhang filter forward, finite differences for 3 directions and through the whole chain, cantilever. |
