@@ -191,6 +191,10 @@ failed, for a check SF 3.2× higher.
 Cantilever 24 × 12 × 4 (rMin = 3 h, 120 iterations, `tests/genrobust.test.ts`): 1 210 without, 2 270 with Δη = 0.05 (1.88×). Mode A does not need it: a design in two pieces has an enormous compliance and is never optimal. Its results are now
 checked for connectivity like those of mode B.
 
+**Browser** (`e2e/topolight.mjs`, mode B, target 2, 35 496 voxels): check SF 1.97, 30 % material, 150 iterations,
+no errors. `e2e/genscratch.mjs` (mode A from nothing, 25 % and 35 %): check SF 16.75 and 21.12, exact geometry, no
+errors.
+
 **Still open.** A minimum member size that is guaranteed (OptiStruct's MINDIM) would need the dilated design too
 (three solves per iteration). A level-set method like Fusion's would be a new optimiser, not a fix; the tests above
 show that the density method with the robust formulation and the connectivity check gives shapes in one piece.
