@@ -126,7 +126,7 @@ export interface ProgressInfo {
   nlKg?: number;
 }
 /** live figures, including those of a topology optimisation */
-export type RunProgressInfo = ProgressInfo & Partial<TopoProgress>;
+export type RunProgressInfo = ProgressInfo & Partial<TopoProgress> & { sweepStep?: number; sweepSteps?: number };
 export type ProgressFn = (stage: Stage, fraction: number, info?: RunProgressInfo) => void;
 
 export type WarningCode = 'floatingRemoved' | 'thinWalls' | 'notConverged' | 'loadOnRemoved' | 'unmapped' | 'nuMixed';
@@ -469,7 +469,39 @@ export function runTopology(inp: AnalysisInput, topo: TopoOptions, progress: Pro
   return analysisImpl(inp, progress, opts, topo) as TopologyResult;
 }
 
-function analysisImpl(inp: AnalysisInput, progress: ProgressFn, opts: RunOptions, topo: TopoOptions | null): AnalysisResult | TopologyResult {
+/** a volume series (generative design "Reihe"): mode A at several shares of the material, from high to low */
+export interface SweepOptions {
+  /** shares of the material, run in this order (each step starts from the previous design) */
+  volumes: number[];
+  /** the volumes are shares of the design region only: share = keep + v · (1 − keep), keep the share of the kept
+   *  zones (supports, loads, connectors) in the design space. A series over the material that can actually go. */
+  relative?: boolean;
+  /** stop after a step whose solid design no longer joins all supports and loads (less material only gets worse) */
+  stopWhenBroken?: boolean;
+  /** design iterations per step (the first step gets `firstIter`, default 2 × maxIter) */
+  maxIter: number;
+  firstIter?: number;
+  /** projection sharpness the later steps start at (default 4: the shape of the previous step is kept) */
+  betaStart?: number;
+  /** compression ratios r for which the peak stress of every step is reported (TopoOptions.stressPeak) */
+  ratios?: number[];
+  /** called after each step (the worker forwards it; the step's result is also in the returned list) */
+  onStep?: (i: number, step: TopologyResult) => void;
+  /** stop early (checked between the steps) */
+  cancelled?: () => boolean;
+}
+
+/**
+ * Volume series: the set-up of runTopology once (voxels, supports, loads, design space, levels), then mode A for each
+ * share in `sweep.volumes`. Later steps start from the previous design (field start with a sharper projection) and
+ * from its displacements, and the full-part solve is shared: a continuation from more to less material. Each step
+ * also reports its peak stress (material-independent), so the safety factor of any material follows from it.
+ */
+export function sweepTopology(inp: AnalysisInput, topo: TopoOptions, sweep: SweepOptions, progress: ProgressFn = () => {}, opts: RunOptions = {}): TopologyResult[] {
+  return analysisImpl(inp, progress, opts, { ...topo, mode: 'stiff', massG: undefined }, sweep) as TopologyResult[];
+}
+
+function analysisImpl(inp: AnalysisInput, progress: ProgressFn, opts: RunOptions, topo: TopoOptions | null, sweep?: SweepOptions): AnalysisResult | TopologyResult | TopologyResult[] {
   const t0 = performance.now();
   const { mesh, material } = inp;
   const limits = inp.limits ?? DEFAULT_LIMITS;
@@ -853,7 +885,7 @@ function analysisImpl(inp: AnalysisInput, progress: ProgressFn, opts: RunOptions
     if (rMin < 2 * h) hints.push('rMinCoarse');
     progress('topo', 0);
     // mode B: stress limit from the material (same criterion and allowable stress as the strength check)
-    const stress = topo.mode === 'light'
+    const stress = topo.mode === 'light' || sweep
       ? { S: hex.Scenter, E, h, elE: matInfo?.elE, allow: allowableStress(material), ratio: compressionRatio(material) }
       : undefined;
     // stresses count everywhere the strength check looks (keep zones included), not at singular clamp rims
@@ -874,16 +906,46 @@ function analysisImpl(inp: AnalysisInput, progress: ProgressFn, opts: RunOptions
     const share = topo.massG !== undefined && topo.mode !== 'light' && rho * domainVolume > 0
       ? topo.massG / (rho * domainVolume * 1e6) : setup?.volume ?? topo.volume;
     if (topo.massG !== undefined && topo.mode !== 'light' && (share < 0.05 || share > 0.95)) hints.push(share < 0.05 ? 'massLow' : 'massHigh');
-    const res = optimizeTopology(
-      { levels, grid: tgrid, forces, elVol: elGeom, keepNodes: keep, tags, symmetry, stress, stressMask },
-      { ...topo, volume: share, rMin, weights }, (p) => progress('topo', p.topoIt / p.topoMax, p),
-    );
-    opts.pool?.release();
-    return {
+    const wrap = (res: TopoResult): TopologyResult => ({
       ...res, voxels: L0.nEl, voxelSize: h, solidVolume, massG: rho * solidVolume * 1e6,
       domainVolume, domainMassG: rho * domainVolume * 1e6, hints,
       seconds: (performance.now() - t0) / 1000,
-    };
+    });
+    const tin = { levels, grid: tgrid, forces, elVol: elGeom, keepNodes: keep, tags, symmetry, stress, stressMask };
+    if (sweep) {
+      const steps: TopologyResult[] = [];
+      const warm: { C0?: number; us?: Float64Array[] } = {};
+      const N = sweep.volumes.length;
+      let prev: TopoResult | null = null;
+      // share of the kept zones in the design space (tags 2 of the set-up; without one, the default keep around
+      // supports and loads is set inside optimizeTopology and counted as design region here)
+      let vKeep = 0, vDom = 0;
+      for (let e = 0; e < L0.nEl; e++) {
+        if (tags && tags[e] === 3) continue;
+        vDom += elGeom[e];
+        if (tags && tags[e] === 2) vKeep += elGeom[e];
+      }
+      const keepShare = vDom > 0 ? vKeep / vDom : 0;
+      const shareOf = (v: number) => (sweep.relative ? keepShare + v * (1 - keepShare) : v);
+      for (let i = 0; i < N && !sweep.cancelled?.(); i++) {
+        const ts = performance.now();
+        const res: TopoResult = optimizeTopology({ ...tin, warm }, {
+          ...topo, volume: shareOf(sweep.volumes[i]), rMin, weights, stressPeak: sweep.ratios ?? [stress!.ratio],
+          maxIter: i === 0 ? sweep.firstIter ?? 2 * sweep.maxIter : sweep.maxIter,
+          start: prev ? { kind: 'field', field: { grid: prev.grid, elCell: prev.elCell, rho: prev.rho }, betaStart: sweep.betaStart ?? 4 } : topo.start,
+        }, (p) => progress('topo', (i + p.topoIt / p.topoMax) / N, { ...p, sweepStep: i, sweepSteps: N }));
+        const step = { ...wrap(res), seconds: (performance.now() - ts) / 1000 };
+        steps.push(step);
+        sweep.onStep?.(i, step);
+        prev = res;
+        if (sweep.stopWhenBroken && res.connected === false) break;
+      }
+      opts.pool?.release();
+      return steps;
+    }
+    const res = optimizeTopology(tin, { ...topo, volume: share, rMin, weights }, (p) => progress('topo', p.topoIt / p.topoMax, p));
+    opts.pool?.release();
+    return wrap(res);
   }
 
   const logTol = Math.log(tol);

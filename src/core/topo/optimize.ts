@@ -25,7 +25,7 @@
 import { reweightHierarchy, solvePCG, useGalerkin, type Level } from '../fem';
 import type { Vec3 } from '../mesh';
 import { MMA } from './mma';
-import { stressPNorm, type StressSpec } from './stress';
+import { raghava, stressPNorm, type StressSpec } from './stress';
 import { symmetrize, type TopoSetup } from './setup';
 import { isoSurface, taubin } from './geometry';
 import { overlap, resample, startDesign, type DensityField, type StartField } from './start';
@@ -87,6 +87,11 @@ export interface TopoOptions {
    * with projection; the shift is ramped in with β)
    */
   robust?: number;
+  /** volume series: also report the peak equivalent stress of the final design (MPa, same relaxed centre stress as
+   *  mode B: ρ̄^q·σ_eq over the stress-checked voxels, every load case) for each compression ratio r given here.
+   *  Independent of E for one material, so the safety factor of any material is allowable stress / peak. Needs
+   *  `stress` in the input. */
+  stressPeak?: number[];
 }
 
 export interface TopoProgress {
@@ -142,6 +147,8 @@ export interface TopoResult {
    * share of the solid volume in loose pieces that were removed from the result */
   connected?: boolean;
   islands?: number;
+  /** peak relaxed equivalent stress (MPa) per compression ratio of TopoOptions.stressPeak */
+  stressPeak?: number[];
   /** design surface: iso surface ρ̄ = 0.5 (2× sampled, smoothed); after exactDesign the final mesh, mm */
   surface: { positions: Float32Array; indices: Uint32Array };
 }
@@ -164,6 +171,10 @@ export interface TopoInput {
   /** mode B: material and centre stress matrix for the stress constraint */
   stress?: StressSpec;
   tol?: number;
+  /** volume series: state carried from one step to the next on the same levels. With C0 set the full-part solve
+   *  is skipped (its compliance and the displacements are taken from here); on return both hold this run's
+   *  compliance of the full part and its final displacements (warm start of the next step). */
+  warm?: { C0?: number; us?: Float64Array[] };
 }
 
 /** stiffness of void relative to solid (smaller makes the multigrid PCG converge badly) */
@@ -387,9 +398,9 @@ export function optimizeTopology(inp: TopoInput, opt: TopoOptions, progress?: (p
   // small solver differences; with the averaged levels it is the validated set-up (tests/topostress.test.ts).
   if (opt.galerkin ?? !light) useGalerkin(levels);
   // the full part first: reference compliance and warm start
-  const us: (Float64Array | undefined)[] = forces.map(() => undefined);
-  const full = compliances(levels, base, forces, new Float64Array(n).fill(1), penal, us, 1e-6);
-  const C0 = full.c.reduce((a, b) => a + b, 0);
+  const us: (Float64Array | undefined)[] = forces.map((_, k) => (inp.warm?.us?.[k] ? Float64Array.from(inp.warm.us[k]) : undefined));
+  const C0 = inp.warm?.C0 !== undefined ? inp.warm.C0
+    : compliances(levels, base, forces, new Float64Array(n).fill(1), penal, us, 1e-6).c.reduce((a, b) => a + b, 0);
 
   const mma = optimizer === 'mma' ? new MMA(nd, 1, { move: opt.move ?? (light ? 0.05 : 0.2) }) : null;
   const dF = new Float64Array(n), gx = new Float64Array(n), dV = new Float64Array(n), gv = new Float64Array(n);
@@ -576,6 +587,9 @@ export function optimizeTopology(inp: TopoInput, opt: TopoOptions, progress?: (p
     const st = stressPNorm(levels, us as Float64Array[], rho, stressSet, inp.stress!, base, penal, eMin, lams, 1e-6);
     sfModel = st.maxG > 0 ? 1 / st.maxG : Infinity;
   }
+  const stressPeakOut = opt.stressPeak?.length && inp.stress
+    ? peakStress(L0, us as Float64Array[], rho, stressSet, inp.stress, opt.stressPeak) : undefined;
+  if (inp.warm) { inp.warm.C0 = C0; inp.warm.us = (us as Float64Array[]).map((u) => Float64Array.from(u)); }
   // leave the hierarchy as it was (the analysis data still refers to the full part)
   L0.elW!.set(base);
   reweightHierarchy(levels);
@@ -594,8 +608,35 @@ export function optimizeTopology(inp: TopoInput, opt: TopoOptions, progress?: (p
     mode: light ? 'light' : 'stiff', ...(light ? { sfTarget: 1 / gLim, sfModel } : {}),
     start: start.kind === 'field' ? { kind: 'field', ...(start.betaStart ? { betaStart: start.betaStart } : {}) } : start,
     ...(simRefs.length ? { similarity: Math.max(...overlap(rho, simRefs, elVol).s) } : {}),
+    ...(stressPeakOut ? { stressPeak: stressPeakOut } : {}),
     surface: designSurface(grid, L0.elCell, rhoOut, tags),
   };
+}
+
+/**
+ * Peak of the relaxed equivalent stress ρ̄_e^q · σ_eq(s_e) over `set` and all load cases (MPa), for each compression
+ * ratio r (Raghava; 1 = von Mises): the quantity whose maximum mode B holds below σ_allow / SF (stress.ts).
+ */
+export function peakStress(L0: Level, us: Float64Array[], rho: ArrayLike<number>, set: Int32Array, spec: StressSpec, ratios: number[]): number[] {
+  const q = spec.q ?? 0.5, S = spec.S, en = L0.elNodes, f0 = spec.E / spec.h;
+  const ue = new Float64Array(24), s = new Float64Array(6);
+  const peak = ratios.map(() => 0);
+  for (const u of us) {
+    for (let j = 0; j < set.length; j++) {
+      const e = set[j];
+      const re = Math.max(rho[e], 0);
+      if (re <= 0) continue;
+      for (let a = 0; a < 8; a++) {
+        const n3 = en[e * 8 + a] * 3;
+        ue[a * 3] = u[n3]; ue[a * 3 + 1] = u[n3 + 1]; ue[a * 3 + 2] = u[n3 + 2];
+      }
+      const f = f0 * (spec.elE ? spec.elE[e] : 1);
+      for (let i = 0; i < 6; i++) { let v = 0; const o = i * 24; for (let c = 0; c < 24; c++) v += S[o + c] * ue[c]; s[i] = f * v; }
+      const rq = re ** q;
+      ratios.forEach((r, k) => { const v = rq * raghava(s, r); if (v > peak[k]) peak[k] = v; });
+    }
+  }
+  return peak;
 }
 
 /**
