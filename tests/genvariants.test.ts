@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { dequantize, paretoFront, quantize, GEN_MAX, genCount, genVariants, essentialValues } from '../src/core/gen/variants';
+import { dequantize, paretoFront, quantize, GEN_MAX, genCount, genVariants } from '../src/core/gen/variants';
 
 describe('Generative design: variants, Pareto front, stored densities', () => {
   it('combines values × rMin × material, at most GEN_MAX', () => {
@@ -34,10 +34,20 @@ describe('Generative design: variants, Pareto front, stored densities', () => {
     for (let i = 0; i < r.length; i++) expect(Math.abs(back[i] - r[i])).toBeLessThanOrEqual(1 / 510 + 1e-9);
     expect(quantize([-1, 2])).toEqual(Uint8Array.of(0, 255));
   });
-  it('spreads the Essential proposals evenly over the goal range', () => {
-    expect(essentialValues('stiff', 3)).toEqual([0.15, 0.32, 0.5]);
-    expect(essentialValues('stiff', 6)).toEqual([0.15, 0.22, 0.29, 0.36, 0.43, 0.5]);
-    expect(essentialValues('light', 4)).toEqual([1.5, 2, 2.5, 3]);
-    for (const n of [3, 4, 5, 6]) expect(genCount({ mode: 'stiff', values: essentialValues('stiff', n), rMins: [null], materials: ['pla'] })).toBe(n);
+  it('gives every proposal the same goal: one SF, or one mass budget that replaces the share list', () => {
+    const div = { count: 4, seed: 1, vary: { seed: true, weights: true, symmetry: false, space: false, similar: true } };
+    const light = genVariants({ mode: 'light', values: [2.5], rMins: [null], materials: ['pla'], diversity: div });
+    expect(light.length).toBe(4);
+    expect(light.every((v) => v.value === 2.5 && v.massG === undefined)).toBe(true);
+    // different random starts, kept apart from the earlier ones (the first is the plain run)
+    expect(new Set(light.map((v) => v.seed)).size).toBe(4);
+    expect(light.slice(1).every((v) => v.similar)).toBe(true);
+    const mass = { mode: 'stiff' as const, values: [0.2, 0.3, 0.4], massG: 42, rMins: [null], materials: ['pla'], diversity: div };
+    expect(genCount(mass)).toBe(4);
+    const vs = genVariants(mass);
+    expect(vs.length).toBe(4);
+    expect(vs.every((v) => v.massG === 42)).toBe(true);
+    // the mass budget is a stiff-mode goal only
+    expect(genVariants({ ...mass, mode: 'light' }).every((v) => v.massG === undefined)).toBe(true);
   });
 });

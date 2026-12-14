@@ -21,6 +21,8 @@ export interface GenParams {
   mode: 'stiff' | 'light';
   /** mode A: shares of material; mode B: safety factors */
   values: number[];
+  /** mode A: mass budget in g for every proposal (values are then ignored) */
+  massG?: number;
   /** smallest member thicknesses, mm (null = automatic) */
   rMins: (number | null)[];
   /** material ids */
@@ -43,6 +45,8 @@ export interface VariantParams {
   mode: 'stiff' | 'light';
   /** mode A: share of material, mode B: safety factor */
   value: number;
+  /** mode A with a mass budget (g): the share follows from the design space's mass (value is then only a fallback) */
+  massG?: number;
   rMin: number | null;
   material: string;
   /** shape variation (phase 2): seed of the noise start field (absent: uniform start) */
@@ -68,6 +72,7 @@ export interface VariantParams {
 export function migrateVariantParams(p: Record<string, unknown>): Partial<VariantParams> {
   const out: Partial<VariantParams> = {};
   const num = (x: unknown): x is number => typeof x === 'number' && Number.isFinite(x);
+  if (num(p.massG) && p.massG > 0) out.massG = p.massG;
   if (num(p.seed)) out.seed = p.seed;
   if (Array.isArray(p.weights) && p.weights.every(num)) out.weights = p.weights as number[];
   if (Array.isArray(p.symmetry) && p.symmetry.length === 3) out.symmetry = p.symmetry.map(Boolean) as [boolean, boolean, boolean];
@@ -114,14 +119,16 @@ const SYM_OPTIONS: [boolean, boolean, boolean][] = [[false, false, false], [true
  */
 export function genVariants(p: GenParams, ctx?: GenContext): VariantParams[] {
   const out: VariantParams[] = [];
-  const values = [...new Set(p.values)].sort((a, b) => a - b);
+  // a mass budget is one goal value
+  const values = p.mode === 'stiff' && p.massG !== undefined ? [p.values[0] ?? 0.3] : [...new Set(p.values)].sort((a, b) => a - b);
   const rMins = [...new Set(p.rMins)];
   const mats = [...new Set(p.materials)];
   const d = p.diversity;
   const k = Math.max(1, Math.round(d?.count ?? 1));
   let combo = 0;
   for (const material of mats) for (const rMin of rMins) for (const value of values) {
-    const base: VariantParams = { mode: p.mode, value, rMin, material, ...(p.coarseFine ? { coarse: true } : {}) };
+    const mass = p.mode === 'stiff' && p.massG !== undefined ? { massG: p.massG } : {};
+    const base: VariantParams = { mode: p.mode, value, rMin, material, ...mass, ...(p.coarseFine ? { coarse: true } : {}) };
     if (out.length < GEN_MAX) out.push(base);
     if (k > 1 && d) {
       // dims: seed, symmetry, space, then one weight per load case
@@ -143,16 +150,9 @@ export function genVariants(p: GenParams, ctx?: GenContext): VariantParams[] {
   return out;
 }
 
-/** Essential generative design: n proposals with the goal's value spread evenly over a sensible range
- *  (stiff: share of material 15–50 %, light: safety factor 1.5–3), rounded to two decimals */
-export function essentialValues(mode: 'stiff' | 'light', n: number): number[] {
-  const [a, b] = mode === 'stiff' ? [0.15, 0.5] : [1.5, 3];
-  return Array.from({ length: n }, (_, i) => Math.round((a + ((b - a) * i) / Math.max(1, n - 1)) * 100) / 100);
-}
-
 /** number of proposals before the cap */
 export function genCount(p: GenParams): number {
-  return new Set(p.values).size * new Set(p.rMins).size * new Set(p.materials).size * Math.max(1, Math.round(p.diversity?.count ?? 1));
+  return (p.mode === 'stiff' && p.massG !== undefined ? 1 : new Set(p.values).size) * new Set(p.rMins).size * new Set(p.materials).size * Math.max(1, Math.round(p.diversity?.count ?? 1));
 }
 
 /**

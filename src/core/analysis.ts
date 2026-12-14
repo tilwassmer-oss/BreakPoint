@@ -459,7 +459,7 @@ export type TopologyResult = TopoResult & {
   domainMassG: number;
 };
 
-export type TopoHint = 'avoidHitsBc' | 'symUnpaired' | 'symBc' | 'symDropped' | 'rMinCoarse';
+export type TopoHint = 'avoidHitsBc' | 'symUnpaired' | 'symBc' | 'symDropped' | 'rMinCoarse' | 'massLow' | 'massHigh';
 
 /**
  * Generative design (stage 1): the same set-up as runAnalysis (voxels, supports, loads, solver), then a
@@ -866,15 +866,19 @@ function analysisImpl(inp: AnalysisInput, progress: ProgressFn, opts: RunOptions
         stressMask[e] = ok;
       }
     }
-    const res = optimizeTopology(
-      { levels, grid: tgrid, forces, elVol: elGeom, keepNodes: keep, tags, symmetry, stress, stressMask },
-      { ...topo, volume: setup?.volume ?? topo.volume, rMin, weights }, (p) => progress('topo', p.topoIt / p.topoMax, p),
-    );
-    opts.pool?.release();
     // material volume of the design space (without keep-free elements); the part's own volume otherwise
     let dom = 0;
     for (let e = 0; e < L0.nEl; e++) if (!tags || tags[e] !== 3) dom += elGeom[e];
     const domainVolume = spaceMesh ? dom * h * h * h : solidVolume;
+    // a mass budget (mode A) becomes the share of the full design space's mass
+    const share = topo.massG !== undefined && topo.mode !== 'light' && rho * domainVolume > 0
+      ? topo.massG / (rho * domainVolume * 1e6) : setup?.volume ?? topo.volume;
+    if (topo.massG !== undefined && topo.mode !== 'light' && (share < 0.05 || share > 0.95)) hints.push(share < 0.05 ? 'massLow' : 'massHigh');
+    const res = optimizeTopology(
+      { levels, grid: tgrid, forces, elVol: elGeom, keepNodes: keep, tags, symmetry, stress, stressMask },
+      { ...topo, volume: share, rMin, weights }, (p) => progress('topo', p.topoIt / p.topoMax, p),
+    );
+    opts.pool?.release();
     return {
       ...res, voxels: L0.nEl, voxelSize: h, solidVolume, massG: rho * solidVolume * 1e6,
       domainVolume, domainMassG: rho * domainVolume * 1e6, hints,

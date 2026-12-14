@@ -42,6 +42,9 @@ export interface TopoOptions {
   sfTarget?: number;
   /** share of the material of the domain that stays (0.05 … 0.95) */
   volume: number;
+  /** mode A with a mass budget in g instead of a share: the share becomes massG / mass of the full design space
+   *  (worked out in runTopology once the design space is voxelised; the share's 0.05 … 0.95 limits still hold) */
+  massG?: number;
   /** smallest member thickness in mm: Gaussian filter σ = rMin / 2 (default max(3·h, 1.5 mm)) */
   rMin?: number;
   /** maximum number of design iterations (default 300) */

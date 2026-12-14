@@ -110,6 +110,7 @@ export function migrateGenParams(raw: unknown): GenParams | undefined {
         vary: { seed: !!v.seed, weights: !!v.weights, symmetry: !!v.symmetry, space: !!v.space, similar: !!v.similar } },
     } : {}),
     ...(p.coarseFine === true ? { coarseFine: true } : {}),
+    ...(num(p.massG) && p.massG > 0 ? { massG: p.massG } : {}),
   };
 }
 

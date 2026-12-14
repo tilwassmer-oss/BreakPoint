@@ -1,11 +1,11 @@
 /**
- * Goals and variation of the generative design: the values of the goal (share of material or safety factor), a second
+ * Variation of the generative design (Advanced; the goal itself is step 5): a second
  * minimum member thickness, the materials and the shape variety (several shapes per combination: random start,
  * load-case weights, mirror planes, design space, distance to earlier shapes). The proposals are their combinations
  * (gen/variants.ts).
  */
-import { GEN_MAX, GEN_SFS, GEN_VOLUMES, genCount, type GenDiversity, type GenParams } from '../core/gen/variants';
-import { fmt, t } from '../i18n';
+import { GEN_MAX, genCount, type GenDiversity, type GenParams } from '../core/gen/variants';
+import { t } from '../i18n';
 import { Info } from './Info';
 import { NumField } from './NumField';
 
@@ -19,22 +19,11 @@ export function GenSetup(p: {
   cases: number;
 }) {
   const s = p.params;
-  const list = s.mode === 'stiff' ? GEN_VOLUMES : GEN_SFS;
   const toggle = <T,>(arr: T[], v: T) => (arr.includes(v) ? arr.filter((x) => x !== v) : [...arr, v]);
   const n = genCount(s);
   const second = s.rMins.find((r) => r !== null) ?? null;
   return (
     <div class="gd-group study-setup">
-      <span class="gd-label">{s.mode === 'stiff' ? t('gen.values.stiff') : t('gen.values.light')}</span>
-      <div class="study-chips">
-        {list.map((v) => (
-          <label key={v} class={`study-chip ${s.values.includes(v) ? 'on' : ''}`}>
-            <input type="checkbox" checked={s.values.includes(v)} disabled={p.disabled} data-study-value={v}
-              onChange={() => p.onChange({ ...s, values: toggle(s.values, v) })} />
-            {s.mode === 'stiff' ? `${fmt(v * 100, 0)} %` : fmt(v, 1)}
-          </label>
-        ))}
-      </div>
       <span class="gd-label">{t('gen.rMins')} <Info text={t('gen.rMinsHelp')} /></span>
       <label class="gd-inline">{t('gen.rMinSecond')}
         <NumField min={0.2} step={0.1} value={second ?? null} placeholder={t('gen.none')} disabled={p.disabled}

@@ -157,3 +157,24 @@ describe('GD v2 set-up: project file and migration', () => {
     expect(Math.abs(r.volume - 0.4)).toBeLessThan(0.01);
   });
 });
+
+describe('generative design goal "Masse vorgeben": a mass budget in g', () => {
+  const box = setup({ space: { kind: 'box', offset: 3 } });
+  it('is the share of the full design space mass and gives the same shape as that share', () => {
+    const ref = runTopology(inp, { volume: 0.3, maxIter: 40, setup: { ...box, volume: 0.3 } }, () => {});
+    const massG = 0.3 * ref.domainMassG;
+    const r = runTopology(inp, { volume: 0.9, massG, maxIter: 40, setup: { ...box, volume: 0.9 } }, () => {});
+    expect(r.domainMassG).toBeCloseTo(ref.domainMassG, 9);
+    // the budget replaces the share (also the set-up's share)
+    expect(r.target).toBeCloseTo(0.3, 9);
+    expect(Array.from(r.rho)).toEqual(Array.from(ref.rho));
+    // the design holds the budget: grey mass and the cut solid within a few per cent
+    expect(Math.abs(r.volume * r.domainMassG - massG) / massG).toBeLessThan(0.02);
+    expect(Math.abs(r.volumeSolid * r.domainMassG - massG) / massG).toBeLessThan(0.15);
+  });
+  it('says so when the budget is outside 5–95 % of the space', () => {
+    const r = runTopology(inp, { volume: 0.3, massG: 0.01, maxIter: 3, setup: box }, () => {});
+    expect(r.hints).toContain('massLow');
+    expect(r.target).toBeCloseTo(0.05, 9);
+  });
+});

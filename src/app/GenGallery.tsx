@@ -77,7 +77,9 @@ export function GenGallery(p: {
     p.onContinue([continueFrom(sel.params, p.selected, patch)]);
   };
   const paramText = (c: GenCard) => [
-    c.params.mode === 'stiff' ? t('gen.pVolume', { p: fmt(c.params.value * 100, 0) }) : t('gen.pSf', { sf: fmt(c.params.value, 1) }),
+    c.params.mode === 'stiff'
+      ? c.params.massG !== undefined ? t('gen.pMass', { g: fmt(c.params.massG, c.params.massG < 10 ? 1 : 0) }) : t('gen.pVolume', { p: fmt(c.params.value * 100, 0) })
+      : t('gen.pSf', { sf: fmt(c.params.value, 1) }),
     c.params.rMin === null ? t('gen.pRminAuto') : t('gen.pRmin', { r: fmt(c.params.rMin, 1) }),
     c.materialName,
   ].join(' · ');
@@ -124,18 +126,25 @@ export function GenGallery(p: {
               {sel.params.coarse && !hasFine(p.selected) && (
                 <button class="small" data-gen-fine onClick={() => cont({ fine: true })}>{t('gen.actFine')}</button>
               )}
-              <button class="small" data-gen-continue onClick={() => setContValue(contValue === null ? sel.params.value : null)}>{t('gen.actContinue')}</button>
+              <button class="small" data-gen-continue onClick={() => setContValue(contValue === null ? sel.params.massG ?? sel.params.value : null)}>{t('gen.actContinue')}</button>
             </div>
             {contValue !== null && (
               <div class="gen-cont">
-                <label class="gd-inline small">{sel.params.mode === 'stiff' ? t('gen.contVolume') : t('gen.contSf')}
-                  <NumField data-gen-cont-value min={sel.params.mode === 'stiff' ? 5 : 1} max={sel.params.mode === 'stiff' ? 90 : 10}
-                    step={sel.params.mode === 'stiff' ? 1 : 0.1}
-                    value={sel.params.mode === 'stiff' ? Math.round(contValue * 100) : contValue}
-                    onCommit={(v) => setContValue(sel.params.mode === 'stiff' ? v / 100 : v)} />
-                  {sel.params.mode === 'stiff' ? ' %' : ''}
-                </label>
-                <button class="small primary" data-gen-cont-run onClick={() => { cont({ value: contValue }); setContValue(null); }}>{t('gen.contRun')}</button>
+                {sel.params.massG !== undefined ? (
+                  <label class="gd-inline small">{t('gen.contMass')}
+                    <NumField data-gen-cont-value min={0.1} digits={1} value={contValue} onCommit={setContValue} /> g
+                  </label>
+                ) : (
+                  <label class="gd-inline small">{sel.params.mode === 'stiff' ? t('gen.contVolume') : t('gen.contSf')}
+                    <NumField data-gen-cont-value min={sel.params.mode === 'stiff' ? 5 : 1} max={sel.params.mode === 'stiff' ? 90 : 10}
+                      step={sel.params.mode === 'stiff' ? 1 : 0.1}
+                      value={sel.params.mode === 'stiff' ? Math.round(contValue * 100) : contValue}
+                      onCommit={(v) => setContValue(sel.params.mode === 'stiff' ? v / 100 : v)} />
+                    {sel.params.mode === 'stiff' ? ' %' : ''}
+                  </label>
+                )}
+                <button class="small primary" data-gen-cont-run
+                  onClick={() => { cont(sel.params.massG !== undefined ? { massG: contValue } : { value: contValue }); setContValue(null); }}>{t('gen.contRun')}</button>
                 <small class="muted">{t('gen.contHelp')}</small>
               </div>
             )}

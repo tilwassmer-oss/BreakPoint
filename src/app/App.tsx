@@ -8,8 +8,8 @@ import { TopoSetupPanel, type Gizmo } from './TopoSetupPanel';
 import { defaultTopoSetup, designSpaceMesh, type TopoSetup } from '../core/topo/setup';
 import { make3mf } from '../core/topo/threemf';
 import {
-  dequantize, paretoFront, quantize, genCount, genVariants, essentialValues, continueFrom, estimateStudy, fineCandidates, measuredRate,
-  GEN_COARSE, GEN_FINE_ITER, GEN_FINE_MAX, GEN_NOISE, GEN_RATE0, type GenParams, type VariantParams,
+  dequantize, paretoFront, quantize, genCount, genVariants, continueFrom, estimateStudy, fineCandidates, measuredRate,
+  GEN_COARSE, GEN_FINE_ITER, GEN_FINE_MAX, GEN_NOISE, GEN_RATE0, type GenDiversity, type GenParams, type VariantParams,
 } from '../core/gen/variants';
 import { clusterByIoU, iouMatrix, IOU_SAME, paretoOrder } from '../core/gen/cluster';
 import type { DensityField } from '../core/topo/start';
@@ -378,6 +378,16 @@ export function estimateRunSeconds(voxels: number, o: { buckling: boolean; refin
 /** runs from this estimate on ask first (advanced only) */
 const LONG_RUN_S = 60;
 
+/** shape variety of the Essential generative design: every proposal has the same goal, from another random start,
+ *  kept apart from the earlier ones (and with other load-case weights when there are several cases) */
+const ESSENTIAL_DIV: GenDiversity = { count: 4, seed: 1, vary: { seed: true, weights: true, symmetry: false, space: false, similar: true } };
+/** a value rounded to two significant digits (default mass budget) */
+function niceRound(v: number): number {
+  if (!(v > 0)) return 0;
+  const f = 10 ** (Math.floor(Math.log10(v)) - 1);
+  return Math.round(v / f) * f;
+}
+
 /** Bodies of an imported file: one per file body; a single soup is split into its shells. */
 function bodiesFromParts(parts: { name: string; soup: Float32Array }[], fileName: string): Body[] {
   const out: Body[] = [];
@@ -435,6 +445,9 @@ export function App() {
   const [fileName, setFileName] = useState('');
   const [bodies, setBodies] = useState<Body[]>([]);
   const [assigning, setAssigning] = useState(false);
+  /** generative design, step 1: the bodies of an imported file, the user picks those that become connectors (the
+   * preview reuses the body assignment: `assigning` is on while it is open) */
+  const [connPick, setConnPick] = useState<{ name: string; bodies: Body[]; take: boolean[] } | null>(null);
   const [model, setModel] = useState<Model | null>(null);
   const [importing, setImporting] = useState(false);
   const objFile = useRef<File | null>(null);
@@ -505,6 +518,8 @@ export function App() {
   // variant study (phase 5): parameter lists, the variants, the one shown, whether the open design came from it
   /** Essential generative design: the number of proposals */
   const [genN, setGenN] = useState(4);
+  /** generative design: the user chose to use a whole part as the design space (otherwise a new design from nothing) */
+  const [genPart, setGenPart] = useState(false);
   const [studyParams, setStudyParams] = useState<GenParams>({ mode: 'stiff', values: [0.25, 0.35], rMins: [null], materials: [] });
   const [study, setStudy] = useState<{ variants: GenVariant[]; model: { name: string } } | null>(null);
   const [studySel, setStudySel] = useState(-1);
@@ -628,6 +643,11 @@ export function App() {
   useEffect(() => saveLimits(limits), [limits]);
   useEffect(() => persist('printcheck.advanced', advanced), [advanced]);
   useEffect(() => persist('printcheck.unit', unit), [unit]);
+  // generative design starts from nothing (step 1: connectors) unless the user chose a whole part as design space
+  useEffect(() => {
+    if (gen && !model && connectors === null && !assigning && !importing && !genPart) applyConnectors([]);
+  }, [gen, model, connectors, assigning, importing, genPart]);
+  useEffect(() => { if (!gen) setGenPart(false); }, [gen]);
   useEffect(() => {
     if (!result && screen === 'result') setScreen('edit');
   }, [result, screen]);
@@ -754,7 +774,8 @@ export function App() {
   }, [model, envBodies]);
 
   // viewer content: classification preview or the model with its markings
-  const allMerged = useMemo(() => (assigning ? mergeMeshes(bodies.map((b) => b.mesh)) : null), [assigning, bodies.length]);
+  const previewBodies = connPick ? connPick.bodies : bodies;
+  const allMerged = useMemo(() => (assigning ? mergeMeshes(previewBodies.map((b) => b.mesh)) : null), [assigning, previewBodies.length, connPick]);
   useEffect(() => {
     const v = viewer.current;
     if (!v) return;
@@ -770,13 +791,15 @@ export function App() {
     if (!v || !assigning) return;
     const markings: Marking[] = [];
     let off = 0;
-    bodies.forEach((b, i) => {
+    previewBodies.forEach((b, i) => {
       const n = b.mesh.indices.length / 3;
-      markings.push({ color: b.role === 'test' ? accent : b.role ? ROLE_COLOR[b.role] : BODY_COLORS[i % BODY_COLORS.length], triangles: Array.from({ length: n }, (_, k) => off + k) });
+      const color = connPick ? (connPick.take[i] ? accent : ROLE_COLOR.remove)
+        : b.role === 'test' ? accent : b.role ? ROLE_COLOR[b.role] : BODY_COLORS[i % BODY_COLORS.length];
+      markings.push({ color, triangles: Array.from({ length: n }, (_, k) => off + k) });
       off += n;
     });
     v.setMarkings(markings, []);
-  }, [assigning, bodies, allMerged, accent]);
+  }, [assigning, bodies, allMerged, accent, connPick]);
 
   useEffect(() => {
     const v = viewer.current;
@@ -952,6 +975,16 @@ export function App() {
     v.resultPickEnabled = showResult && advanced && view.probeMode;
     v.onResultPick = (verts, bary, pos) => setProbes((ps) => [...ps, { id: nextId++, verts, bary, pos }]);
     v.onPick = (tri, point) => {
+      if (assigning && connPick) {
+        // a click takes a body over or drops it
+        let off = 0;
+        for (let i = 0; i < connPick.bodies.length; i++) {
+          const n = connPick.bodies[i].mesh.indices.length / 3;
+          if (tri < off + n) { setConnPick({ ...connPick, take: connPick.take.map((x, j) => (j === i ? !x : x)) }); return; }
+          off += n;
+        }
+        return;
+      }
       if (assigning) {
         let off = 0;
         for (const b of bodies) {
@@ -1021,7 +1054,7 @@ export function App() {
         setSupports([...supports, { id: nextId++, type: tool, triangles: sel, axes: ALL_AXES, bed: DEFAULT_BED }]);
       }
     };
-  }, [model, tool, tolerance, circleD, supports, loads, running, showResult, advanced, view.probeMode, assigning, bodies]);
+  }, [model, tool, tolerance, circleD, supports, loads, running, showResult, advanced, view.probeMode, assigning, bodies, connPick]);
 
   function resetResultView(res: PublicResult) {
     setView({ ...initialView(), field: view.field === 'layer' ? 'vm' : view.field, caseSel: res.data.base.cases.length > 1 ? 'envelope' : 0 });
@@ -1099,6 +1132,7 @@ export function App() {
   /** leave the design from nothing: back to importing a part */
   function leaveScratch() {
     if ((supports.length || loads.length) && !window.confirm(t('conn.resetBc'))) return;
+    setGenPart(true);
     setConnectors(null);
     pendingSetup.current = null;
     setDsetup((x) => ({ ...defaultTopoSetup(x.volume), mode: x.mode, sfTarget: x.sfTarget }));
@@ -1114,12 +1148,30 @@ export function App() {
     if (!file) return;
     try {
       const imp = await importFile(file, { yUp });
-      const mesh = mergeMeshes(imp.parts.map((x) => fromSoup(x.soup)).filter((m) => m.indices.length > 0));
-      if (!mesh.indices.length) return;
-      applyConnectors([...(connectors ?? []), { kind: 'mesh', name: file.name, mesh, offset: [0, 0, 0] }]);
+      const list = bodiesFromParts(imp.parts, file.name);
+      if (!list.length) return;
+      // one body: taken over at once; several: the user picks which ones (the others are dropped)
+      if (list.length === 1) applyConnectors([...(connectors ?? []), { kind: 'mesh', name: list[0].name, mesh: list[0].mesh, offset: [0, 0, 0] }]);
+      else {
+        setConnPick({ name: file.name, bodies: list, take: list.map(() => true) });
+        setAssigning(true);
+      }
     } catch (e) {
       setImportError(t('import.error', { msg: String((e as Error).message ?? e) }));
     }
+  }
+
+  /** end of the pick: the chosen bodies become connectors (one each); cancel shows the model again */
+  function finishConnPick(apply: boolean) {
+    const pick = connPick;
+    setConnPick(null);
+    setAssigning(false);
+    if (apply && pick && pick.take.some(Boolean)) {
+      applyConnectors([...(connectors ?? []), ...pick.bodies.filter((_, i) => pick.take[i]).map((b): Connector => ({ kind: 'mesh', name: b.name, mesh: b.mesh, offset: [0, 0, 0] }))]);
+      return;
+    }
+    viewer.current?.setMesh(model ? model.mesh : null);
+    viewer.current?.setEnvironment(null);
   }
 
   function loadBodies(list: Body[], name: string) {
@@ -1519,10 +1571,24 @@ export function App() {
   }
 
   /** the study's parameters: Advanced the lists, Essential n values spread over the goal's range */
+  /** mass of the design space filled completely (estimate before voxelising: volume of the space × density), g;
+   *  the run itself converts the mass budget with the voxelised space (runTopology) */
+  const fullMassG = useMemo(() => {
+    if (!model) return null;
+    const sp = designSpaceMesh(model.mesh, dsetup);
+    let v = Math.abs(meshVolume(sp ?? model.mesh));
+    if (dsetup.space.kind === 'body') v += Math.abs(meshVolume(model.mesh));
+    return (v * material.density) / 1000;
+  }, [model, dsetup.space, material]);
+  /** the mass budget of "Masse vorgeben" (default: about 30 % of the full design space) */
+  const genMass = studyParams.massG ?? (fullMassG ? niceRound(0.3 * fullMassG) : 10);
+
   function genRunParams(): GenParams {
     const mats = studyParams.materials.length ? studyParams.materials : [material.id];
-    return advanced ? { ...studyParams, mode: dsetup.mode, materials: mats }
-      : { mode: dsetup.mode, values: essentialValues(dsetup.mode, genN), rMins: [null], materials: [material.id], coarseFine: studyParams.coarseFine };
+    // the goal of step 5: one safety factor or one mass budget for every proposal
+    const goal = dsetup.mode === 'stiff' ? { values: [dsetup.volume], massG: genMass } : { values: [dsetup.sfTarget], massG: undefined };
+    return advanced ? { ...studyParams, ...goal, mode: dsetup.mode, materials: mats, diversity: studyParams.diversity ?? ESSENTIAL_DIV }
+      : { mode: dsetup.mode, ...goal, rMins: [null], materials: [material.id], coarseFine: studyParams.coarseFine, diversity: { ...ESSENTIAL_DIV, count: genN } };
   }
   // from nothing the design space is not varied (the "part" would be the connectors alone)
   const genCtx = { cases: caseNames.length, symmetry: dsetup.symmetry, space: connectors ? 'body' as const : dsetup.space.kind };
@@ -1583,6 +1649,7 @@ export function App() {
       // a start from an earlier shape needs fewer iterations
       const topo: TopoOptions = { ...job.topo, ...genStart(st.variants, p, k), ...(p.from != null ? { maxIter: GEN_FINE_ITER } : {}) };
       if (p.symmetry) topo.symmetryFit = true;
+      if (p.mode === 'stiff' && p.massG !== undefined) topo.massG = p.massG;
       put(i, { state: 'running' });
       setStudyNote(t('gen.note', { i: k + 1, n: todo.length }));
       let res: TopologyResult;
@@ -1629,7 +1696,7 @@ export function App() {
     if (from) out.start = { kind: 'field', field: from, betaStart: GEN_FROM_BETA };
     else if (p.seed != null) out.start = { kind: 'noise', seed: p.seed, amplitude: GEN_NOISE.amplitude, length: 0 };
     if (p.similar) {
-      const same = vs.filter((v) => v.state === 'done' && v.params.mode === p.mode && v.params.value === p.value && v.params.rMin === p.rMin
+      const same = vs.filter((v) => v.state === 'done' && v.params.mode === p.mode && v.params.value === p.value && v.params.massG === p.massG && v.params.rMin === p.rMin
         && v.params.material === p.material && v.params !== p).map(fieldOf).filter((f): f is DensityField => !!f);
       if (same.length) out.similarTo = { fields: same, weight: p.similar };
     }
@@ -2099,6 +2166,31 @@ export function App() {
     </label>
   );
 
+  const connPickPanel = connPick && (
+    <section class="assign conn-pick" data-conn-pick>
+      <h2>{t('conn.pickTitle')}</h2>
+      <p class="muted">{t('conn.pickHelp', { name: connPick.name })}</p>
+      <div class="body-list">
+        {connPick.bodies.map((b, i) => {
+          const bb = meshBBox(b.mesh);
+          return (
+            <label class={`body-row ${connPick.take[i] ? 'test' : 'remove'}`} key={b.id}>
+              <input type="checkbox" checked={connPick.take[i]} data-conn-pick-body={i}
+                onChange={() => setConnPick({ ...connPick, take: connPick.take.map((x, j) => (j === i ? !x : x)) })} />
+              <span class="swatch" style={{ background: connPick.take[i] ? accent : ROLE_COLOR.remove }} />
+              <span class="body-name" title={b.name}>{b.name}</span>
+              <span class="muted small">{[0, 1, 2].map((d) => fmt(bb.max[d] - bb.min[d], 0)).join(' × ')} mm</span>
+            </label>
+          );
+        })}
+      </div>
+      <p class="muted small">{t('conn.pickCount', { n: connPick.take.filter(Boolean).length, m: connPick.bodies.length })}</p>
+      <div class="row end">
+        <button class="link" onClick={() => finishConnPick(false)}>{t('bodies.cancel')}</button>
+        <button class="primary" data-conn-pick-apply disabled={!connPick.take.some(Boolean)} onClick={() => finishConnPick(true)}>{t('conn.pickApply')}</button>
+      </div>
+    </section>
+  );
   const assignPanel = (
     <section class="assign">
       <h2>{t('bodies.title')}</h2>
@@ -2169,7 +2261,7 @@ export function App() {
           <>
             {gen && (
               <div class="scratch-start">
-                <button class="primary" data-scratch onClick={() => applyConnectors([])}>{t('conn.start')}</button>
+                <button class="primary" data-scratch onClick={() => { setGenPart(false); applyConnectors([]); }}>{t('conn.start')}</button>
                 <small class="muted">{t('conn.startText')}</small>
                 <span class="muted small scratch-or">{t('conn.orPart')}</span>
               </div>
@@ -2276,10 +2368,9 @@ export function App() {
       {importError && <p class="error">{importError}</p>}
     </section>
   );
-  const materialSec = (
+  /** material and 3D print (step 2; in the generative design part of the goal step) */
+  const materialBody = (
     <>
-      <section class={`${model ? '' : 'disabled'} ${activeSec === 'material' ? 'sec-on' : ''}`}>
-        <h2><StepIcon name="material" n={2} />{t('step.material')}</h2>
         <button class="mat-pick" onClick={() => setShowTable(true)} aria-haspopup="dialog">
           <span class="mat-pick-name">{matName(material)}</span>
           <span class="mat-pick-cat">{t(materialGroups([material])[0].label)}</span>
@@ -2337,13 +2428,18 @@ export function App() {
             </div>}
           </div>
         )}
-      </section>
     </>
+  );
+  const materialSec = (
+    <section class={`${model ? '' : 'disabled'} ${activeSec === 'material' ? 'sec-on' : ''}`}>
+      <h2><StepIcon name="material" n={2} />{t('step.material')}</h2>
+      {materialBody}
+    </section>
   );
   const supportsSec = (
     <>
       <section class={`${model ? '' : 'disabled'} ${activeSec === 'supports' ? 'sec-on' : ''}`}>
-        <h2><StepIcon name="supports" n={3} />{t('step.supports')}</h2>
+        <h2><StepIcon name="supports" n={gen ? 2 : 3} />{t('step.supports')}</h2>
         <p class="muted">{t('support.intro')}</p>
         <div class="tools">
           {SUPPORT_TYPES.map((ty) => toolBtn(ty, t(`support.${ty}` as Key), `sup-${ty}`, SUPPORT_ICON[ty]))}
@@ -2407,7 +2503,7 @@ export function App() {
   const loadsSec = (
     <>
       <section class={`${model ? '' : 'disabled'} ${activeSec === 'loads' ? 'sec-on' : ''}`}>
-        <h2><StepIcon name="loads" n={4} />{t('step.loads')}</h2>
+        <h2><StepIcon name="loads" n={gen ? 3 : 4} />{t('step.loads')}</h2>
         <p class="muted">{t('load.intro')}</p>
         <div class="tools" data-load-tools>
           {loadToolBtn('face', 'click', t('load.toolFace'), 'face')}
@@ -2548,7 +2644,8 @@ export function App() {
       </div>
     </>
   );
-  const genParams: GenParams = { ...studyParams, materials: studyParams.materials.length ? studyParams.materials : [material.id] };
+  /** the goal and variation of the generative design (Advanced: the parameter lists) */
+  const genParams: GenParams = gen ? genRunParams() : { ...studyParams, materials: studyParams.materials.length ? studyParams.materials : [material.id] };
   /** the goal (A stiff / B light) both design programs share */
   const goalSeg = (
     <>
@@ -2594,7 +2691,7 @@ export function App() {
   );
   const zonesSec = (
     <section class={`gd-zones ${model ? '' : 'disabled'} ${activeSec === 'design' ? 'sec-on' : ''}`}>
-      <h2><StepIcon name="zones" n={5} />{t(gen ? 'topo.setup.stepSpace' : 'topo.setup.stepZones')} <Info text={t('topo.setup.setupHelp')} /></h2>
+      <h2><StepIcon name="zones" n={gen ? 4 : 5} />{t(gen ? 'topo.setup.stepSpace' : 'topo.setup.stepZones')} <Info text={t('topo.setup.setupHelp')} /></h2>
       <TopoSetupPanel part="zones" advanced={advanced} program={gen ? 'gen' : 'topo'} scratch={connectors !== null} {...setupProps} />
     </section>
   );
@@ -2656,13 +2753,40 @@ export function App() {
           </button>
         </div>
       )}
-      {advChipEl}{connectors !== null ? scratchSec : modelSec}{materialSec}{supportsSec}{loadsSec}{zonesSec}
-      <section class={`gd-goal ${model ? '' : 'disabled'}`}>
-        <h2><StepIcon name="goal" n={6} />{t('gen.stepGoal')} <Info text={t('topo.help')} /></h2>
-        {goalSeg}
+      {advChipEl}{connectors !== null ? scratchSec : modelSec}{supportsSec}{loadsSec}{zonesSec}
+      <section class={`gd-goal ${model ? '' : 'disabled'} ${activeSec === 'material' ? 'sec-on' : ''}`}>
+        <h2><StepIcon name="goal" n={5} />{t('gen.stepGoal')} <Info text={t('gen.goalHelp')} /></h2>
+        <div class="seg gd-mode" role="group" aria-label={t('topo.goal')}>
+          {(['light', 'stiff'] as const).map((m) => (
+            <button key={m} class={dsetup.mode === m ? 'on' : ''} aria-pressed={dsetup.mode === m} data-gd-mode={m} disabled={!!running}
+              onClick={() => setDsetup((x) => ({ ...x, mode: m }))}>{t(`gen.goal.${m}`)}</button>
+          ))}
+        </div>
+        <small class="muted">{t(`gen.goalText.${dsetup.mode}`)}</small>
+        {dsetup.mode === 'light' ? (
+          <label class="gd-inline gen-target">{t('gen.sfLabel')}
+            <NumField min={1} max={10} step={0.1} value={dsetup.sfTarget} disabled={!!running} data-gen-sf
+              onCommit={(v) => setDsetup((x) => ({ ...x, sfTarget: v }))} />
+            <Info text={t('topo.sfTargetHelp')} />
+          </label>
+        ) : (
+          <>
+            <label class="gd-inline gen-target">{t('gen.massLabel')}
+              <NumField min={0.1} digits={1} value={genMass} disabled={!!running} data-gen-mass
+                onCommit={(v) => setStudyParams((x) => ({ ...x, massG: v }))} /> g
+            </label>
+            {fullMassG != null && fullMassG > 0 && (
+              <small class="muted" data-gen-full-mass={Math.round(fullMassG)}>
+                {t('gen.massFull', { g: fmt(fullMassG, fullMassG < 10 ? 1 : 0), p: fmt((genMass / fullMassG) * 100, 0) })}
+              </small>
+            )}
+          </>
+        )}
+        <h3 class="gd-subhead">{t('step.material')}</h3>
+        {materialBody}
       </section>
       <section class={`gen-vary ${model ? '' : 'disabled'}`}>
-        <h2><StepIcon name="vary" n={7} />{t('gen.stepVary')} <Info text={t('gen.toggleHelp')} /></h2>
+        <h2><StepIcon name="vary" n={6} />{t('gen.stepVary')} <Info text={t('gen.toggleHelp')} /></h2>
         {advanced ? (
           <GenSetup params={genParams} onChange={setStudyParams} materials={materials.map((m) => ({ id: m.id, name: matName(m) }))} disabled={!model || !!running} cases={caseNames.length} />
         ) : (
@@ -2673,7 +2797,7 @@ export function App() {
                 <button key={n} class={genN === n ? 'on' : ''} aria-pressed={genN === n} data-gen-n={n} disabled={!!running} onClick={() => setGenN(n)}>{n}</button>
               ))}
             </div>
-            <small class="muted">{t(`gen.countHelp.${dsetup.mode}`, { list: essentialValues(dsetup.mode, genN).map((v) => (dsetup.mode === 'stiff' ? `${fmt(v * 100, 0)} %` : v.toLocaleString(lang))).join(' · ') })}</small>
+            <small class="muted">{t('gen.countSame')}</small>
           </div>
         )}
         <label class="check small gen-cf">
@@ -2747,7 +2871,7 @@ export function App() {
       )}
       <main inert={!app || undefined}>
         <aside class={`${showResult ? 'result-mode' : ''} ${activeSec && !showResult ? 'focusing' : ''}`}>
-          {assigning ? assignPanel : showResult && result && ev && fieldContext ? (
+          {assigning ? connPickPanel || assignPanel : showResult && result && ev && fieldContext ? (
             <ResultPanel
               result={result}
               showUnmapped={showUnmapped}
@@ -2792,7 +2916,7 @@ export function App() {
             onDragOver={(e) => { e.preventDefault(); if (!model) setDragOver(true); }}
             onDrop={(e) => { if (!model) onDropFile(e); else e.preventDefault(); }} />
           {!model && !assigning && <div class="empty">{t('import.drop')}</div>}
-          {assigning && <div class="probe-hint">{t('bodies.clickHint')}</div>}
+          {assigning && <div class="probe-hint">{t(connPick ? 'conn.pickClick' : 'bodies.clickHint')}</div>}
           {model && grid > 0 && !assigning && <div class="grid-label">{t('view.grid', { mm: fmt(grid, grid < 1 ? 1 : 0) })}</div>}
           {!showResult && screen !== 'design' && screen !== 'study' && model && !assigning && tool !== 'none' && guide <= 0 && (
             <div class="probe-hint">{areaSelect ? t(selMode === 'brush' ? 'sel.tipBrush' : 'sel.tipLasso') : t(`hint.${tool}` as Key)}</div>
