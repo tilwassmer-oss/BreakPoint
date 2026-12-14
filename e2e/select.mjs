@@ -71,9 +71,17 @@ await page.waitForTimeout(200);
 const supportAdded = (await page.locator('.load.support').count()) === 1;
 const draftCleared = (await count()) === 0;
 
-// lasso around the whole model from above, as a load
-await page.getByRole('button', { name: /Fläche/ }).first().click();
-await page.locator('.sel-modes button', { hasText: 'Lasso' }).first().click();
+// the support selection offers "Fläche wählen" (not "Klick")
+const supportPickLabel = (await page.locator('.sel-modes button').first().innerText()).trim();
+// load tools in Essential: Fläche, Kreis (with its diameter), Punkt, Pinsel; no mode bar, no lasso
+const loadTools = await page.locator('[data-load-tool]').evaluateAll((b) => b.map((x) => x.textContent.trim()));
+await page.locator('[data-load-tool="circle"]').click();
+const circleField = await page.locator('[data-circle-d]').count();
+await page.locator('[data-load-tool="brush"]').click();
+const brushBar = (await page.locator('.sel-count').count()) === 1 && (await page.locator('.sel-modes').count()) === 0;
+// lasso around the whole model from above, as a load (Advanced)
+await page.getByRole('button', { name: 'Advanced' }).click();
+await page.locator('[data-load-tool="lasso"]').click();
 const corners = await project([[-5, -5, 40], [65, -5, 40], [65, 25, 40], [-5, 25, 40]], [0.05, -0.05, 1]);
 await page.waitForTimeout(300);
 await page.evaluate(() => {
@@ -105,6 +113,10 @@ await page.waitForTimeout(200);
 const loadAdded = (await page.locator('.load-card').count()) === 1;
 
 const checks = {
+  supportPickLabel: supportPickLabel === 'Fläche wählen',
+  loadTools: loadTools.join('|') === 'Fläche|Kreis|Punkt|Pinsel',
+  circleInEssential: circleField === 1,
+  brushLoadNoModeBar: brushBar,
   brushSelects: afterStroke1 > 0,
   secondStroke: afterStroke2 > afterStroke1,
   undo: afterUndo === afterStroke1,

@@ -359,7 +359,7 @@ function persist(key: string, v: unknown) {
 
 /** Number of advanced settings that deviate from the essential defaults. */
 function advancedCount(p: { loads: LoadRegion[]; supports: Support[] }): number {
-  return p.loads.filter((l) => l.kind !== 'force' || l.dir === 'custom' || l.case > 0 || l.shape === 'circle').length +
+  return p.loads.filter((l) => l.kind !== 'force' || l.dir === 'custom' || l.case > 0).length +
     p.supports.filter((s) => s.type === 'fixed' && !s.axes.every(Boolean)).length;
 }
 
@@ -632,7 +632,8 @@ export function App() {
     if (!result && screen === 'result') setScreen('edit');
   }, [result, screen]);
   useEffect(() => {
-    if (!advanced && (tool === 'circle')) setTool('face');
+    // the lasso is an Advanced tool; leaving Advanced falls back to picking faces
+    if (!advanced && selMode === 'lasso') setSelMode('click');
   }, [advanced]);
 
   const scenario = { material, limits, caseIndex: view.caseSel, factor: advanced ? view.factor : 1, printDir: layerVec };
@@ -1908,7 +1909,7 @@ export function App() {
   }
 
   function resetAdvanced() {
-    setLoads(loads.map((l) => ({ ...l, kind: 'force', dir: l.dir === 'custom' ? 'down' : l.dir, case: 0, shape: l.shape === 'circle' ? 'point' : l.shape, radius: l.shape === 'circle' ? 0 : l.radius })));
+    setLoads(loads.map((l) => ({ ...l, kind: 'force', dir: l.dir === 'custom' ? 'down' : l.dir, case: 0 })));
     setCaseNames(['1']);
     setSupports(supports.map((x) => ({ ...x, axes: ALL_AXES })));
   }
@@ -1936,6 +1937,20 @@ export function App() {
       {icon && <Icon name={icon} size={17} />}{label}
     </button>
   );
+  /** the load tools: Fläche, Kreis, Punkt, Pinsel (and Lasso in Advanced); Fläche and Pinsel are the face tool with a selection mode */
+  const loadToolBtn = (tl: Tool, mode: SelectMode | null, label: string, icon: IconName) => {
+    const on = tool === tl && (mode === null || selMode === mode);
+    return (
+      <button class={`tool-btn ${on ? 'active load' : ''}`} aria-pressed={on} data-load-tool={mode ?? tl}
+        onClick={() => {
+          if (on) { setTool('none'); return; }
+          if (mode) setSelMode(mode);
+          setTool(tl);
+        }}>
+        <Icon name={icon} size={17} />{label}
+      </button>
+    );
+  };
   const usedTris = (tris: number[]) => {
     const k = tris.join(',');
     return supports.some((x) => x.triangles.join(',') === k) || loads.some((l) => l.triangles.join(',') === k);
@@ -2040,7 +2055,7 @@ export function App() {
     const n = draftTris.length;
     return (
       <div class="select-bar">
-        <div class="row">
+        {section === 'support' && <div class="row">
           <div class="seg sel-modes" role="group" aria-label={t('sel.mode')}>
             {(['click', 'brush', 'lasso'] as SelectMode[]).map((m) => (
               <button class={selMode === m ? 'on' : ''} aria-pressed={selMode === m} onClick={() => setSelMode(m)}>
@@ -2049,7 +2064,7 @@ export function App() {
             ))}
           </div>
           <Info text={help('sel.help', !advanced)} align="right" />
-        </div>
+        </div>}
         {selMode !== 'click' && (
           <>
             <div class="row sel-opts">
@@ -2394,13 +2409,15 @@ export function App() {
       <section class={`${model ? '' : 'disabled'} ${activeSec === 'loads' ? 'sec-on' : ''}`}>
         <h2><StepIcon name="loads" n={4} />{t('step.loads')}</h2>
         <p class="muted">{t('load.intro')}</p>
-        <div class="tools">
-          {toolBtn('face', t('load.toolFace'), 'load', 'face')}
-          {toolBtn('point', t('load.toolPoint'), 'load', 'point')}
-          {advanced && toolBtn('circle', t('load.toolCircle'), 'load', 'circle')}
+        <div class="tools" data-load-tools>
+          {loadToolBtn('face', 'click', t('load.toolFace'), 'face')}
+          {loadToolBtn('circle', null, t('load.toolCircle'), 'circle')}
+          {loadToolBtn('point', null, t('load.toolPoint'), 'point')}
+          {loadToolBtn('face', 'brush', t('load.toolBrush'), 'brush')}
+          {advanced && loadToolBtn('face', 'lasso', t('sel.lasso'), 'lasso')}
           <Info text={advanced ? t('load.toolHelpAdv') : t('load.toolHelp')} align="right" />
         </div>
-        {advanced && tool === 'circle' && (
+        {tool === 'circle' && (
           <label class="load">
             {t('load.diameter')}
             <NumField min={0.1} value={circleD} onCommit={setCircleD} data-circle-d />
