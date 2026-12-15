@@ -1,8 +1,7 @@
 /// <reference lib="webworker" />
 import { AnalysisError, runAnalysis, runTopology, sweepTopology, type AnalysisInput, type AnalysisResult, type RunProgressInfo, type SweepOptions, type TopologyResult } from '../core/analysis';
-import { voxelSurface, type TopoOptions } from '../core/topo/optimize';
-import { exactDesign } from '../core/topo/geometry';
-import { TAG_KEEP, TAG_VOID } from '../core/topo/pipeline';
+import type { TopoOptions } from '../core/topo/optimize';
+import { designMesh } from '../core/topo/final';
 import { loadManifold } from './manifold';
 import { createPool, ParallelError } from './pool';
 import { setWasmKernel, wasmKernelActive } from '../core/fem';
@@ -69,13 +68,8 @@ ctx.onmessage = async (ev: MessageEvent<WorkerIn>) => {
       const geometry = (topo: TopologyResult): TopologyResult => {
         try {
           if (!M) throw new Error('manifold-3d not loaded');
-          const keepMask = Float32Array.from(topo.tags, (t) => (t === TAG_KEEP ? 1 : 0));
-          const keep = keepMask.some((v) => v > 0) ? voxelSurface(topo.grid, topo.elCell, keepMask, 0.5, 0) : null;
           const av = msg.topo.setup?.avoid ?? { shapes: [], bodies: [] };
-          const whole = !!msg.topo.setup?.keep.part;
-          const voids = whole ? voxelSurface(topo.grid, topo.elCell, Float32Array.from(topo.tags, (t) => (t === TAG_VOID ? 1 : 0)), 0.5, 0) : null;
-          const ex = exactDesign(M, topo.surface, msg.input.mesh, keep, { shapes: av.shapes, bodies: av.bodies.map((b) => b.mesh) }, topo.grid.h,
-            { wholeOriginal: whole, voids });
+          const ex = designMesh(M, topo, msg.input.mesh, { whole: !!msg.topo.setup?.keep.part, avoid: { shapes: av.shapes, bodies: av.bodies.map((b) => b.mesh) } });
           return { ...topo, surface: ex.surface, geometry: ex.status };
         } catch (e) {
           console.warn('design mesh Boolean failed, iso surface kept:', (e as Error).message);

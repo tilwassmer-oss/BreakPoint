@@ -327,7 +327,9 @@ export function optimizeTopology(inp: TopoInput, opt: TopoOptions, progress?: (p
   const rMin = opt.rMin ?? Math.max(3 * grid.h, 1.5);
   const weights = forces.map((_, k) => opt.weights?.[k] ?? 1);
   const base = Float64Array.from(L0.elW ?? new Float64Array(n).fill(1));
-  const tags = inp.tags ? Uint8Array.from(inp.tags) : defaultTags(L0, keepNodes);
+  // the tags as given: returned with the result (the mode-B solid band below is design material, not a connector)
+  const tagsIn = inp.tags ? Uint8Array.from(inp.tags) : defaultTags(L0, keepNodes);
+  const tags = Uint8Array.from(tagsIn);
   const sym = inp.symmetry?.length ? inp.symmetry : null;
   const light = opt.mode === 'light';
   if (light && !inp.stress) throw new Error('mode B needs the stress specification');
@@ -598,9 +600,9 @@ export function optimizeTopology(inp: TopoInput, opt: TopoOptions, progress?: (p
   let vSolid = 0;
   for (let e = 0; e < n; e++) if (tags[e] !== TAG_VOID && rho[e] >= 0.5) vSolid += elVol[e];
   const passive = new Uint8Array(n);
-  for (let e = 0; e < n; e++) passive[e] = tags[e] === TAG_KEEP ? 1 : 0;
+  for (let e = 0; e < n; e++) passive[e] = tagsIn[e] === TAG_KEEP ? 1 : 0;
   return {
-    grid, elCell: Int32Array.from(L0.elCell), rho: rhoOut, passive, tags, target,
+    grid, elCell: Int32Array.from(L0.elCell), rho: rhoOut, passive, tags: tagsIn, target,
     volume: volumeOf(rho) / vDomain, volumeSolid: vSolid / vDomain,
     compliance0: C0, compliance: C, history, iterations: Math.min(it, maxIter), converged,
     method: { optimizer, filter: filterKind, rMin, projection, betaEnd: beta, eta: heaviside?.eta ?? 0.5, ...(overhang ? { overhang } : {}), ...(robust ? { robust } : {}) },
@@ -609,7 +611,7 @@ export function optimizeTopology(inp: TopoInput, opt: TopoOptions, progress?: (p
     start: start.kind === 'field' ? { kind: 'field', ...(start.betaStart ? { betaStart: start.betaStart } : {}) } : start,
     ...(simRefs.length ? { similarity: Math.max(...overlap(rho, simRefs, elVol).s) } : {}),
     ...(stressPeakOut ? { stressPeak: stressPeakOut } : {}),
-    surface: designSurface(grid, L0.elCell, rhoOut, tags),
+    surface: designSurface(grid, L0.elCell, rhoOut, tagsIn),
   };
 }
 
@@ -659,6 +661,41 @@ export function designSurface(grid: TopoInput['grid'], elCell: Int32Array, rho: 
     const i = Math.floor((x - origin[0]) / h), j = Math.floor((y - origin[1]) / h), k = Math.floor((z - origin[2]) / h);
     return i >= 0 && j >= 0 && k >= 0 && i < nx && j < ny && k < nz && near[i + nx * (j + ny * k)] === 1;
   });
+}
+
+/** the densities `joinSurface` draws: kept cells take the largest density of their design face neighbours */
+export function joinDensity(grid: TopoInput['grid'], elCell: Int32Array, rho: ArrayLike<number>, tags: Uint8Array): Float32Array {
+  const { nx, ny, nz } = grid;
+  const cellEl = new Int32Array(nx * ny * nz).fill(-1);
+  for (let e = 0; e < elCell.length; e++) cellEl[elCell[e]] = e;
+  const r = Float32Array.from(rho);
+  for (let e = 0; e < elCell.length; e++) {
+    if (tags[e] !== TAG_KEEP) continue;
+    const c = elCell[e], i = c % nx, j = Math.floor(c / nx) % ny, k = Math.floor(c / (nx * ny));
+    let m = 0;
+    for (const [a, b, cc] of [[i - 1, j, k], [i + 1, j, k], [i, j - 1, k], [i, j + 1, k], [i, j, k - 1], [i, j, k + 1]]) {
+      if (a < 0 || b < 0 || cc < 0 || a >= nx || b >= ny || cc >= nz) continue;
+      const q = cellEl[a + nx * (b + ny * cc)];
+      if (q >= 0 && tags[q] === TAG_DESIGN) m = Math.max(m, rho[q]);
+    }
+    r[e] = m;
+  }
+  return r;
+}
+
+/**
+ * Iso surface of the design for joining it to exact connectors (design from nothing, `exactDesign` with
+ * `wholeOriginal`). The kept cells take the density of their design neighbours (the largest over the six faces,
+ * one cell deep; deeper kept cells 0): where a member meets a connector the surface runs on into it and the union
+ * with the exact connector closes the joint; where no member touches, no skin is drawn around the connector. The
+ * level is the one of the design surface (volume-preserving), and the surface is smoothed everywhere – the
+ * connector's own faces come from the original.
+ */
+export function joinSurface(grid: TopoInput['grid'], elCell: Int32Array, rho: ArrayLike<number>, tags: Uint8Array): TopoResult['surface'] {
+  const r = joinDensity(grid, elCell, rho, tags);
+  const info: { level?: number } = {};
+  isoSurface(grid, elCell, rho, 'volume', 2, info);
+  return taubin(isoSurface(grid, elCell, r, info.level ?? 0.5, 2), 10, 0.5, -0.53);
 }
 
 /** mean density along each axis (empty cells count as 0) */

@@ -24,7 +24,9 @@ const TETS: number[][] = [[0, 1, 3, 7], [0, 1, 5, 7], [0, 2, 3, 7], [0, 2, 6, 7]
  * Iso surface of cell densities (one value per element, `elCell` its cell) at `iso`, sampled `up`× finer.
  * Cells without an element count as 0; the sample lattice is padded with 0 so the surface is closed.
  */
-export function isoSurface(grid: Grid, elCell: Int32Array, rho: ArrayLike<number>, iso: number | 'volume' = 0.5, up = 2): Surface {
+export function isoSurface(grid: Grid, elCell: Int32Array, rho: ArrayLike<number>, iso: number | 'volume' = 0.5, up = 2,
+  /** filled with the level used (with 'volume': the level found) */
+  info?: { level?: number }): Surface {
   const { nx, ny, nz, h } = grid;
   const o = grid.origin;
   const D = new Float32Array(nx * ny * nz);
@@ -120,18 +122,20 @@ export function isoSurface(grid: Grid, elCell: Int32Array, rho: ArrayLike<number
   }
   return { positions: Float32Array.from(pos), indices: Uint32Array.from(idx) };
   };
-  if (iso !== 'volume') return march(iso);
+  if (iso !== 'volume') { if (info) info.level = iso; return march(iso); }
   // volume-preserving level: the surface encloses as much as the solid cells (ρ̄ ≥ 0.5). A level of 0.5 on the
   // interpolated field loses thin and diagonal members (the interpolation lowers the values next to them)
   let solid = 0;
   for (let e = 0; e < elCell.length; e++) if (rho[e] >= 0.5) solid++;
   const want = solid * h * h * h;
   let lo = 0.2, hi = 0.5, best = march(0.5);
+  if (info) info.level = 0.5;
   if (want <= 0 || surfaceVolume(best) >= want) return best;
   for (let it = 0; it < 8; it++) {
     const mid = 0.5 * (lo + hi);
     const s = march(mid), v = surfaceVolume(s);
     best = s;
+    if (info) info.level = mid;
     if (Math.abs(v / want - 1) < 0.01) break;
     if (v < want) hi = mid; else lo = mid;
   }
@@ -216,7 +220,7 @@ export type ExactStatus = 'exact' | 'noOriginal' | 'failed';
  */
 export function exactDesign(M: ManifoldToplevel, iso: Surface, original: { positions: ArrayLike<number>; indices: ArrayLike<number> } | null,
   keep: Surface | null, avoid: { shapes: AvoidShape[]; bodies: { positions: ArrayLike<number>; indices: ArrayLike<number> }[] }, h: number,
-  opt: { wholeOriginal?: boolean; voids?: Surface | null } = {}):
+  opt: { wholeOriginal?: boolean; voids?: Surface | null; holesIn?: Surface | null } = {}):
   { surface: Surface; status: ExactStatus } {
   const isoM = toManifold(M, iso);
   if (!isoM) return { surface: iso, status: 'failed' };
@@ -235,6 +239,21 @@ export function exactDesign(M: ManifoldToplevel, iso: Surface, original: { posit
       const orig = original ? toManifold(M, original) : null;
       const keepM = keep && keep.indices.length ? toManifold(M, keep) : null;
       if (keepM) { gc.push(keepM); res = res.subtract(keepM); gc.push(res); }
+      // the holes and hollows of the original (bores, pockets: each piece's convex hull minus the piece) within the
+      // given cells: where a cell holds both the wall and the bore, the iso surface fills the cell and would close
+      // the bore
+      const inM = orig && opt.holesIn && opt.holesIn.indices.length ? toManifold(M, opt.holesIn) : null;
+      if (orig && inM) {
+        gc.push(inM);
+        const parts = orig.decompose();
+        gc.push(...parts);
+        const hollow = parts.map((p) => { const hl = p.hull(); gc.push(hl); const d = hl.subtract(p); gc.push(d); return d; });
+        const all = hollow.length === 1 ? hollow[0] : M.Manifold.union(hollow);
+        gc.push(all);
+        const cut = all.intersect(inM);
+        gc.push(cut);
+        res = res.subtract(cut); gc.push(res);
+      }
       if (orig) { gc.push(orig); res = res.add(orig); gc.push(res); } else status = 'noOriginal';
     } else if (keep && keep.indices.length) {
       const keepM = toManifold(M, keep);

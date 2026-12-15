@@ -91,11 +91,61 @@ bore (`cylinderFit`, normals towards the axis) is in addition kept free along it
 space, so the bolt can go in from both ends (found in the browser run: material had grown over the end of the load
 eye). Without the free space the optimisation fills bores: it is the stiffest thing to do, but no bolt fits any more.
 
-**Exact connectors in the result** (`exactDesign(…, { wholeOriginal, voids })`). The final mesh is
-(Iso − Voids − Keep) ∪ Connectors: the connectors are added whole (bores and faces exact), and the keep-free voxels are
-cut from the iso surface, which otherwise bulges half a voxel into them. The supports and loads are carried over with
-a tolerance of 0.05 h instead of h (`transferDesign`): with exact connector faces a wide tolerance would also pick up
-new material next to an eye, and the pin support would no longer see a cylinder.
+**Exact connectors in the result** (`designMesh` in `topo/final.ts`, used by the worker and when a project is opened).
+The final mesh is (JoinIso − Holes) ∪ Connectors: the connectors are added whole (bores and faces exact). The supports
+and loads are carried over with a tolerance of 0.05 h instead of h (`transferDesign`): with exact connector faces a
+wide tolerance would also pick up new material next to an eye, and the pin support would no longer see a cylinder.
+
+**Joints between design and connectors (fix, December 2026).** Users saw gaps and shredded edges where the members meet
+the connectors (screenshots: a pad with a slot and spiky fins, the rim of a load eye with slivers, a ring with its arm
+separated by a slot). Three causes:
+
+1. *Kept voxel boxes subtracted.* The earlier build was (Iso − Voids − KeepVox) ∪ Connectors. A cell is kept when the
+   connector fills at least half of it, so the boxes reach up to a cell beyond a round connector; subtracting them cut
+   a slot of up to one cell between member and connector (the rectangular notches in the section plots).
+2. *Iso skin around the kept cells.* The kept cells have ρ = 1, so the iso surface wraps a skin around every connector;
+   minus the boxes, thin slivers and fins stayed outside the staircase. The Taubin smoothing also held every vertex
+   near a kept cell fixed, so these stayed jagged.
+3. *Free cells subtracted as boxes.* A coarse free cell (bore, less than half connector) reaches over the eye's wall;
+   its box notched the joint as well.
+
+The new build (`joinSurface`): the kept cells take the largest density of their design face neighbours
+(`joinDensity`, one cell deep; deeper kept cells 0), so a member runs on into the connector and the union closes the
+joint, while no skin is drawn where nothing touches. The level is the volume-preserving level of the design surface,
+and the whole surface is smoothed. The free cells are no longer cut as boxes (their density is 0); instead the
+connectors' holes (convex hull of each connector minus the connector) are cut exactly within the kept and free cells,
+so a coarse cell holding wall and bore cannot close a bore. Part mode (design inside an imported part) is unchanged.
+
+A second, related bug: in mode B the optimiser turns design cells without a stress limit (clamp rims) into kept
+cells internally and returned these tags. The final mesh then treated them as connector cells: subtracted as boxes and
+never added back. The result now returns the tags as given; the band is ordinary design material with ρ = 1.
+
+Measured (`tests/_exp/conngap.test.ts`, local; three eyes Ø16/Ø8 × 10 mm as in §2b, box offset 15, free space 10 mm,
+5 kg; slots = rays out of an eye that meet the design 1.5 cells out but not 0.25 cells out; inward = share of the area
+within 1.5 cells of an eye's mantle facing the eye, i.e. the inner faces of slivers and slots):
+
+| Case | Slots old → new | Inward-facing area old → new | Bore probes filled | Design in the free cells |
+|---|---|---|---|---|
+| Mode A, 12 %, h 2.67 mm (21 720 voxels) | 34/340 → 0/342 | 43.2 % → 7.3 % | 0 → 0 of 648 | – |
+| Mode A, 12 %, h 3.33 mm (10 920 voxels) | 53/352 → 0/349 | 41.3 % → 3.4 % | 0 → 0 of 648 | 0.34 % of the free volume (23.9 of 7 111 mm³) |
+| Mode B, SF 2, h 3.33 mm (2.7 % solid) | 9/90 → 13/91 | 21.4 % → 0.0 % | 0 → 0 of 648 | 0 |
+
+In mode B the remaining "slots" are not gaps: at this very light share the optimiser's member narrows to about one
+cell where it meets the eye, and the rays at y = ±3 mm pass beside that neck. The raw iso surface of the optimiser
+shows the same neck, and the joint at mid-height is closed. A first version that only replaced the kept boxes filled
+16 of 648 bore probes at h = 3.33 mm (a cell holding wall and bore); the exact hole cut fixed that.
+
+Check of the result with the normal analysis (the same bracket, `tests/genscratch.test.ts` and `tests/genrobust.test.ts`):
+
+| | Old build | New build |
+|---|---|---|
+| Mode A, 25 %, h 2 mm: SF / max stress / mass | 8.05 / 3.01 MPa / 14.1 g, warning "unmapped" | 7.38 / 3.34 MPa / 14.1 g, no warning |
+| Mode B, SF target 2, 12 000 voxels: SF / mass | 6.57 / 13.0 g, warning "unmapped" | 7.25 / 12.9 g, no warning |
+| Carried-over bores (area ratio, cylinder radius) | 1.000, 4 ± 0.05 | 1.000, 4 ± 0.05 |
+
+"unmapped" meant triangles of the slivers that the check could not map to the voxels. In mode A the peak sits at the
+load bore in both builds ((57, −3.5, −2) vs (56.6, −2.5, −2.4)): the lower SF comes from the load introduction at the
+bore, not from the joints. A fuller joint (all 26 neighbours instead of the 6 faces) changed nothing (SF 7.37).
 
 **Result figures.** With a design space larger than the part, share and stiffness refer to the completely filled
 design space ("Mit 25 % des Bauraums erreicht die Form etwa 46 % der Steifigkeit des voll gefüllten Bauraums"; mass
@@ -114,7 +164,7 @@ the third, box 84 × 10 × 56 mm, 25 % material, PLA):
 | Bores with a design space longer than the eyes (y ± 15 mm, h = 2 mm) | 180 of 180 elements on the bore axes free, 120 of them beyond the eyes |
 | Without free space | 252 bore elements filled, compliance 15.6 instead of 13.6 (the filled bores do not even help) |
 | Exact result, carried-over bores (h = 2 mm) | area ratio 1.000 for all three, cylinder radius 4 ± 0.05 |
-| Normal analysis of the result (5 kg) | SF 8.46, mass 14.1 g vs 14.5 g predicted by the optimisation |
+| Normal analysis of the result (5 kg) | SF 7.38, mass 14.1 g vs 14.5 g predicted by the optimisation (joint build of December 2026; before: 8.05 with unmapped slivers) |
 
 The browser run (`e2e/genscratch.mjs`) is in §9.
 
@@ -595,6 +645,15 @@ Not planned for now: neural generative models and GPU computation (WebGPU).
 | Goal and number of proposals in Essential | Removed from Essential; Advanced "Gezielt rechnen" keeps goal, lists and diversity | As agreed (Essential: only the series). |
 | — | Fine round skips series steps; opening a series shows its fine run or the suggested step | Bugs found by `e2e/gensweep.mjs` (§2d). |
 
+**Connector joints (fix, December 2026)**
+
+| Plan / earlier build | Implemented | Reason |
+|---|---|---|
+| (Iso − Voids − KeepVox) ∪ Connectors | (JoinIso − Holes) ∪ Connectors, `designMesh` shared by worker and project loader | The kept and free voxel boxes left slots and slivers at the joints (§2a). |
+| Free space cut as voxel boxes | Density 0 in the free cells, the connectors' holes cut exactly | A coarse free cell notched the eye's wall. Cost: 0.34 % of the free volume gets design material (measured); faces in front of pads are kept free by the density only, as in part mode. |
+| Mode B tags returned with the solid band as "keep" | Tags returned as given | The band was treated as connector cells in the final mesh. |
+| Connectors from imports: hull minus part as "holes" | Also cuts concave pockets of an imported connector within one cell | Simple and exact for eyes, bosses and pads; a member running into a concave corner of an imported connector can lose up to one cell there. |
+
 ## 9. Tests
 
 | Test | Covers |
@@ -607,8 +666,8 @@ Not planned for now: neural generative models and GPU computation (WebGPU).
 | `tests/genstart.test.ts` | mulberry32, noise volume and seeds, `matchVolume`, resampling, field start, overlap gradient through the chain (finite differences), similarity on a beam, IoU and clustering, common grid, Latin hypercube, diversity sampling. |
 | `tests/topooverhang.test.ts` | Overhang filter forward, finite differences for 3 directions and through the whole chain, cantilever. |
 | `tests/project.test.ts` | Project v4 round trip with all generative parameters; migration of v3 files. |
-| `tests/genscratch.test.ts` | Connector meshes (closed, analytic volume), overlap, migration; bracket from nothing: bores free, connectors kept, connected, volume; without free space the bores fill; exact result, carry-over and normal analysis (SF). |
-| `tests/genrobust.test.ts` | Robust gradients (finite differences: eroded compliance, blueprint volume), cantilever with and without, `solidPieces` (islands, bridges, keep and keep-free cells), the analysis refusing a load on a loose piece, bracket from nothing in mode B: one piece in the optimiser and the exact mesh, check without loose pieces and SF ≥ 0.9 × target (12 000 voxels: SF 6.57, 13.0 g). |
+| `tests/genscratch.test.ts` | Connector meshes (closed, analytic volume), overlap, migration; bracket from nothing: bores free, connectors kept, connected, volume; without free space the bores fill; exact result, carry-over and normal analysis (SF); `joinDensity` (kept cells take their design neighbours' density, one cell deep); joints: no slot between member and eye, no inward-facing slivers (< 2 %), one piece. |
+| `tests/genrobust.test.ts` | Robust gradients (finite differences: eroded compliance, blueprint volume), cantilever with and without, `solidPieces` (islands, bridges, keep and keep-free cells), the analysis refusing a load on a loose piece, bracket from nothing in mode B: one piece in the optimiser and the exact mesh, check without loose pieces and SF ≥ 0.9 × target (12 000 voxels: SF 7.25, 12.9 g; before the joint fix 6.57). |
 | `e2e/apps.mjs` | Three start cards, steps and colours per program, Essential count / Advanced lists, bridges, `?app=gd`. |
 | `e2e/gen.mjs` | Advanced study of two variants, gallery, open a proposal and back, project round trip opened from the check. |
 | `e2e/genexplore.mjs` | Diversity 3 with coarse-then-fine and overhang filter, groups, filters, compare, "Von hier weiter", overhang row, project v4 round trip. |

@@ -6,13 +6,14 @@ import { appendFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import Module from 'manifold-3d';
 import { runAnalysis, runTopology } from '../src/core/analysis';
-import { exactDesign } from '../src/core/topo/geometry';
-import { voxelSurface } from '../src/core/topo/optimize';
+import type { Surface } from '../src/core/topo/geometry';
+import { designMesh } from '../src/core/topo/final';
+import { joinDensity } from '../src/core/topo/optimize';
 import { transferRegion } from '../src/core/transfer';
 import { connectorMesh, connectorsModel, connectorVolume, migrateConnectors, overlappingConnectors, type Connector } from '../src/core/gen/connectors';
 import { DEFAULT_MATERIALS } from '../src/core/materials';
 import { checkMesh, cylinderFit, meshVolume, refineMesh, trianglesArea, type TriMesh, type Vec3 } from '../src/core/mesh';
-import { TAG_KEEP, TAG_VOID } from '../src/core/topo/pipeline';
+import { TAG_DESIGN, TAG_KEEP, TAG_VOID } from '../src/core/topo/pipeline';
 import { defaultTopoSetup, migrateTopoSetup, type TopoSetup } from '../src/core/topo/setup';
 
 const PLA = DEFAULT_MATERIALS.find((m) => m.id === 'pla')!;
@@ -163,6 +164,64 @@ describe('design from nothing: bracket of three bolt eyes', () => {
   }, 300_000);
 });
 
+/** point in a closed mesh: parity of the crossings of a ray in a fixed skew direction */
+function inside(s: Surface, p: number[]): boolean {
+  const d = [0.5773, 0.5774, 0.5773], P = s.positions, I = s.indices;
+  let n = 0;
+  for (let t = 0; t < I.length / 3; t++) {
+    const a = I[t * 3] * 3, b = I[t * 3 + 1] * 3, c = I[t * 3 + 2] * 3;
+    const e1 = [P[b] - P[a], P[b + 1] - P[a + 1], P[b + 2] - P[a + 2]], e2 = [P[c] - P[a], P[c + 1] - P[a + 1], P[c + 2] - P[a + 2]];
+    const q = [d[1] * e2[2] - d[2] * e2[1], d[2] * e2[0] - d[0] * e2[2], d[0] * e2[1] - d[1] * e2[0]];
+    const det = e1[0] * q[0] + e1[1] * q[1] + e1[2] * q[2];
+    if (Math.abs(det) < 1e-12) continue;
+    const f = 1 / det, sv = [p[0] - P[a], p[1] - P[a + 1], p[2] - P[a + 2]];
+    const u = f * (sv[0] * q[0] + sv[1] * q[1] + sv[2] * q[2]);
+    if (u < 0 || u > 1) continue;
+    const w = [sv[1] * e1[2] - sv[2] * e1[1], sv[2] * e1[0] - sv[0] * e1[2], sv[0] * e1[1] - sv[1] * e1[0]];
+    const v = f * (d[0] * w[0] + d[1] * w[1] + d[2] * w[2]);
+    if (v < 0 || u + v > 1) continue;
+    if (f * (e2[0] * w[0] + e2[1] * w[1] + e2[2] * w[2]) > 0) n++;
+  }
+  return n % 2 === 1;
+}
+
+/**
+ * Share of the area just outside the eyes' mantles (up to 1.5 cells out, within the eyes' length) whose normal points
+ * at the eye axis: the inner face of a sliver or slot standing off the eye. A member running into the eye has its
+ * faces along the radius or facing away.
+ */
+function inwardFacing(s: Surface, h: number): number {
+  const P = s.positions, I = s.indices;
+  let bad = 0, near = 0;
+  for (let t = 0; t < I.length / 3; t++) {
+    const A = I[t * 3] * 3, B = I[t * 3 + 1] * 3, C = I[t * 3 + 2] * 3;
+    const u = [P[B] - P[A], P[B + 1] - P[A + 1], P[B + 2] - P[A + 2]], v = [P[C] - P[A], P[C + 1] - P[A + 1], P[C + 2] - P[A + 2]];
+    const n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+    const ar = 0.5 * Math.hypot(n[0], n[1], n[2]);
+    const m = [(P[A] + P[B] + P[C]) / 3, (P[A + 1] + P[B + 1] + P[C + 1]) / 3, (P[A + 2] + P[B + 2] + P[C + 2]) / 3];
+    for (const [cx, cz] of BORES) {
+      const dx = m[0] - cx, dz = m[2] - cz, rr = Math.hypot(dx, dz);
+      if (rr < 8.1 || rr > 8 + 1.5 * h || Math.abs(m[1]) > 5) continue;
+      near += ar;
+      if ((n[0] * dx + n[2] * dz) / (2 * ar * rr) < -0.5) bad += ar;
+    }
+  }
+  return bad / Math.max(1e-9, near);
+}
+
+describe('joining the design to the connectors', () => {
+  it('kept cells take the density of their design neighbours, one cell deep', () => {
+    // a row of 6 cells: keep keep keep design design void, and a keep cell above the middle one next to nothing
+    const grid = { nx: 6, ny: 2, nz: 1, h: 1, origin: [0, 0, 0] as Vec3 };
+    const elCell = Int32Array.from([0, 1, 2, 3, 4, 5, 8]);
+    const tags = Uint8Array.from([TAG_KEEP, TAG_KEEP, TAG_KEEP, TAG_DESIGN, TAG_DESIGN, TAG_VOID, TAG_KEEP]);
+    const rho = Float32Array.from([1, 1, 1, 0.8, 0.3, 0, 1]);
+    const r = joinDensity(grid, elCell, rho, tags);
+    // deep keep cells 0 (no skin around the connector), the one at the member its density, design cells unchanged
+    expect(Array.from(r).map((x) => +x.toFixed(3))).toEqual([0, 0, 0.8, 0.8, 0.3, 0, 0]);
+  });
+});
+
 describe('design from nothing: the shape checked like any part', () => {
   it('keeps the connectors exact, carries the pins and the load over and gets a safety factor', async () => {
     const M = await Module();
@@ -174,10 +233,25 @@ describe('design from nothing: the shape checked like any part', () => {
     expect(sups.every((x) => x.triangles.length > 40)).toBe(true);
     const r = runTopology({ mesh, material: PLA, selfWeight: false, supports: sups, loads: [load], voxelSize: 2 },
       { volume: 0.25, maxIter: 60, setup: scratchSetup(10) }, () => {});
-    const keep = voxelSurface(r.grid, r.elCell, Float32Array.from(r.tags, (x) => (x === TAG_KEEP ? 1 : 0)), 0.5, 0);
-    const voids = voxelSurface(r.grid, r.elCell, Float32Array.from(r.tags, (x) => (x === TAG_VOID ? 1 : 0)), 0.5, 0);
-    const ex = exactDesign(M, r.surface, mesh, keep, { shapes: [], bodies: [] }, r.grid.h, { wholeOriginal: true, voids });
+    const ex = designMesh(M, r, mesh, { whole: true, avoid: { shapes: [], bodies: [] } });
     expect(ex.status).toBe('exact');
+    // the joints: on every ray out of an eye that meets the design 1.5 cells out, the design touches the eye
+    // (0.25 cells out) – no slot between member and connector, as the kept voxel boxes left before
+    let rays = 0, slots = 0;
+    for (const [cx, cz] of BORES) for (let a = 0; a < 96; a++) for (const y of [-3, 0, 3]) {
+      const c = Math.cos((a / 96) * 2 * Math.PI), sn = Math.sin((a / 96) * 2 * Math.PI);
+      const at = (d: number) => [cx + (8 + d * r.grid.h) * c, y, cz + (8 + d * r.grid.h) * sn];
+      if (!inside(ex.surface, at(1.5))) continue;
+      rays++;
+      if (!inside(ex.surface, at(0.25))) slots++;
+    }
+    expect(rays).toBeGreaterThan(20);
+    expect(slots).toBe(0);
+    // no shreds: one piece, and no surface just outside an eye that is neither the eye nor a member running into it
+    // (a sliver standing off the eye has faces facing the eye: inward normals within 1.5 cells of the mantle)
+    const man = new M.Manifold(new M.Mesh({ numProp: 3, vertProperties: Float32Array.from(ex.surface.positions), triVerts: Uint32Array.from(ex.surface.indices) }));
+    expect(man.decompose().length).toBe(1);
+    expect(inwardFacing(ex.surface, r.grid.h)).toBeLessThan(0.02);
     const dm = refineMesh({ positions: Float64Array.from(ex.surface.positions), indices: ex.surface.indices.slice() }, 2);
     // the same tolerance as the app (exact connectors): only the bore walls come over, they are cylinders again
     const tol = 0.05 * r.voxelSize;
@@ -197,6 +271,6 @@ describe('design from nothing: the shape checked like any part', () => {
     expect(Number.isFinite(a.safetyFactor)).toBe(true);
     expect(a.safetyFactor).toBeGreaterThan(0);
     // the shape weighs about the share of the design space plus the connectors
-    if (LOG) appendFileSync(LOG, `check: SF=${a.safetyFactor.toFixed(2)} maxStress=${a.maxStress.toFixed(2)} disp=${a.maxDisplacement.toFixed(4)} massG=${a.massG.toFixed(1)} optMass=${(r.domainMassG * r.volumeSolid).toFixed(1)} areaRatio=${[...ts, tl].map((t, k) => (trianglesArea(dm, t) / trianglesArea(mesh, [...sups.map((x) => x.triangles), load.triangles][k])).toFixed(3))} warnings=${a.warnings}\n`);
+    if (LOG) appendFileSync(LOG, `check: weak=${a.weakPoint?.map((v) => v.toFixed(1))} SF=${a.safetyFactor.toFixed(2)} maxStress=${a.maxStress.toFixed(2)} disp=${a.maxDisplacement.toFixed(4)} massG=${a.massG.toFixed(1)} optMass=${(r.domainMassG * r.volumeSolid).toFixed(1)} areaRatio=${[...ts, tl].map((t, k) => (trianglesArea(dm, t) / trianglesArea(mesh, [...sups.map((x) => x.triangles), load.triangles][k])).toFixed(3))} warnings=${a.warnings}\n`);
   }, 600_000);
 });

@@ -15,10 +15,9 @@ import {
 import { clusterByIoU, iouMatrix, IOU_SAME, paretoOrder } from '../core/gen/cluster';
 import type { DensityField } from '../core/topo/start';
 import { designSurface } from '../core/topo/optimize';
-import { exactDesign } from '../core/topo/geometry';
-import { TAG_KEEP, TAG_VOID } from '../core/topo/pipeline';
+import { designMesh } from '../core/topo/final';
+import { TAG_KEEP } from '../core/topo/pipeline';
 import { loadManifold } from '../worker/manifold';
-import { voxelSurface } from '../core/topo/optimize';
 import { renderThumbnail } from '../viewer/thumbnail';
 import { GenGallery, type GenCard } from './GenGallery';
 import { GenSweep, sweepBest, sweepRows } from './GenSweep';
@@ -1891,12 +1890,8 @@ export function App() {
     let geometry: TopologyResult['geometry'] = 'failed';
     try {
       const M = await loadManifold();
-      const keepMask = Float32Array.from(tags, (x) => (x === TAG_KEEP ? 1 : 0));
-      const keep = keepMask.some((x) => x > 0) ? voxelSurface(grid, elCell, keepMask, 0.5, 0) : null;
-      const whole = !!dsetup.keep.part;
-      const voids = whole ? voxelSurface(grid, elCell, Float32Array.from(tags, (x) => (x === TAG_VOID ? 1 : 0)), 0.5, 0) : null;
-      const ex = exactDesign(M, surface, model.mesh, keep, { shapes: dsetup.avoid.shapes, bodies: dsetup.avoid.bodies.map((b) => b.mesh) }, grid.h,
-        { wholeOriginal: whole, voids });
+      const ex = designMesh(M, { grid, elCell, rho, tags, surface }, model.mesh,
+        { whole: !!dsetup.keep.part, avoid: { shapes: dsetup.avoid.shapes, bodies: dsetup.avoid.bodies.map((b) => b.mesh) } });
       surface = ex.surface;
       geometry = ex.status;
     } catch { /* the iso surface stays */ }
