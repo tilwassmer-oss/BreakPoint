@@ -400,5 +400,14 @@ Anisotrope Steifigkeit, Kontakt/Abheben, mitgerechnete Umgebungskörper, Ermüdu
 STEP-/Bericht-Export der Ergebnisse. Für später notiert: Rechnen auf der Grafikkarte (WebGPU) und
 KI-basierte generative Modelle.
 
+Ebenfalls für später notiert (Wunsch, noch nicht geplant):
+- **Umfeld mitrechnen:** Bauteile, die im oder am Teil sitzen, sollen mit ihrer Steifigkeit eingehen. Beispiel:
+  Ein Metallbolzen in einer Bohrung stützt das Loch; heute sieht die Rechnung nur die Lagerung oder Last an der
+  Bohrungswand, nicht den Bolzen als Körper (verwandt mit „Kontakt/Abheben“ und „mitgerechnete Umgebungskörper“).
+- **Nichtlinear weiterrechnen:** Die nichtlineare Rechnung soll immer laufen, bis die angegebene Last erreicht
+  ist oder das Teil fünfmal gebrochen ist. Heute endet sie beim ersten Versagen (Bruchlast auf 2 % bzw. 5 %
+  eingegrenzt), bei Kollaps oder spätestens beim 25-Fachen (plastisch) bzw. 10-Fachen der linearen Bruchlast;
+  ein Weiterrechnen nach einem Bruch (Riss, Lastabfall) gibt es noch nicht.
+
 ## Lizenzen
 three.js (MIT), Preact (MIT), occt-import-js (LGPL-2.1, OpenCascade) – siehe `node_modules/*/LICENSE`.
