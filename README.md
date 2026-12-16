@@ -401,13 +401,22 @@ STEP-/Bericht-Export der Ergebnisse. Für später notiert: Rechnen auf der Grafi
 KI-basierte generative Modelle.
 
 Ebenfalls für später notiert (Wunsch, noch nicht geplant):
-- **Umfeld mitrechnen:** Bauteile, die im oder am Teil sitzen, sollen mit ihrer Steifigkeit eingehen. Beispiel:
-  Ein Metallbolzen in einer Bohrung stützt das Loch; heute sieht die Rechnung nur die Lagerung oder Last an der
-  Bohrungswand, nicht den Bolzen als Körper (verwandt mit „Kontakt/Abheben“ und „mitgerechnete Umgebungskörper“).
-- **Nichtlinear weiterrechnen:** Die nichtlineare Rechnung soll immer laufen, bis die angegebene Last erreicht
-  ist oder das Teil fünfmal gebrochen ist. Heute endet sie beim ersten Versagen (Bruchlast auf 2 % bzw. 5 %
-  eingegrenzt), bei Kollaps oder spätestens beim 25-Fachen (plastisch) bzw. 10-Fachen der linearen Bruchlast;
-  ein Weiterrechnen nach einem Bruch (Riss, Lastabfall) gibt es noch nicht.
+- **Umfeld mitrechnen (Kontakt mit anderen Körpern):** Bauteile im oder am Teil sollen mit ihrer Steifigkeit und als
+  Kontaktpartner in die Festigkeitsprüfung eingehen. Beispiel 1: Ein Metallbolzen in einer Bohrung stützt das Loch;
+  heute sieht die Rechnung nur die Lagerung oder Last an der Bohrungswand, nicht den Bolzen als Körper. Beispiel 2:
+  Das Teil biegt sich so weit, dass es auf ein Objekt stößt; ab dann trägt das Objekt mit (Spalt schließt sich,
+  Kontakt). Ziel: realistischere Ergebnisse und ein Alleinstellungsmerkmal. Verwandt mit „Kontakt/Abheben“ und
+  „mitgerechnete Umgebungskörper“; Grundlage: Kontakt-Erkennung (`src/core/contact.ts`) und die nichtlineare Rechnung
+  (`src/core/nonlinear.ts`).
+- **Nichtlinear: neue Abbruchbedingung.**
+  - Angegebene Last erreicht, ohne Bruch: weiterrechnen, bis das Teil bricht (wie heute, mit der Obergrenze 25-fach
+    plastisch bzw. 10-fach der linearen Bruchlast).
+  - Bruch vor der angegebenen Last: den ersten Bruch (Stelle, Lastfaktor) speichern und im Ergebnis zeigen, für die
+    Rechnung aber ignorieren und weiterrechnen, bis die angegebene Last erreicht ist.
+  - Offen: Gibt es vor der angegebenen Last kein Gleichgewicht mehr (Kollaps), kann nicht weitergerechnet werden;
+    dann dort stoppen und das klar anzeigen.
+  - Heute endet die Rechnung beim ersten Versagen (Bruchlast auf 2 % bzw. 5 % eingegrenzt), bei Kollaps oder an der
+    Obergrenze (`runNonlinear`).
 
 ## Lizenzen
 three.js (MIT), Preact (MIT), occt-import-js (LGPL-2.1, OpenCascade) – siehe `node_modules/*/LICENSE`.
