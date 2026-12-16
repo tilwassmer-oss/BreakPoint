@@ -437,13 +437,15 @@ Ebenfalls für später notiert (Wunsch, noch nicht geplant):
   | Biegebalken 40 × 6 × 6, h 1 / 0,5 mm | 0,861 / 0,853 | 0,861 / 0,861 (Riss läuft sofort durch) |
   | Wandwinkel (Beispiel), 5 kg, im Browser | 47,1 kg | 47,5 kg (Riss läuft sofort durch) |
   | Kran ES101, Schnell (h 0,54 mm) | 26,4 kg | Anriss 27,0 kg, Bruch 27,2 kg |
-  | Kran ES101, Genau (h 0,27 mm) | 22,6 kg | Messung läuft noch |
+  | Kran ES101, Genau (h 0,27 mm) | 22,6 kg | Anriss 23,4 kg, Bruch 23,4 kg (Riss läuft sofort durch) |
 
   Abweichungen vom Plan: Der Riss wird als Ausfall ganzer Elemente abgebildet (Steifigkeit × 10⁻³), nicht als
   scharfe Rissfläche; ein Element fällt aus, wenn das Mittel des gemittelten Kriteriums über seine Knoten 1 erreicht.
   Läuft der Riss sofort durch (spröde, glatte Teile), bleibt die Bruchlast beim ersten Anriss. Beim Kran bringt das
   wenig: der Riss an der Lastbohrung läuft praktisch sofort durch, die verbleibende Lücke zum Versuch (> 30 kg) liegt
-  vor allem an der Lasteinleitung (Punkt 3) und den Materialwerten (Punkt 4). Rechenzeit: ein zusätzlicher
+  vor allem an der Lasteinleitung (Punkt 3) und den Materialwerten (Punkt 4). Auch der Abstand Schnell ↔ Genau bleibt beim Kran
+  (27,2 vs. 23,4 kg, vorher 26,4 vs. 22,6 kg): er kommt dort von der Spannungsspitze an der Lastbohrung, die mit
+  feinerem Netz schärfer aufgelöst wird, nicht vom Kriterium selbst. Rechenzeit: ein zusätzlicher
   Lastschritt nach dem Anriss (Wandwinkel 111 s → 131 s); wächst der Riss stabil, entsprechend mehr.
 
 ## Lizenzen
