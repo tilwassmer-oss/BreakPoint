@@ -425,6 +425,11 @@ Ebenfalls für später notiert (Wunsch, noch nicht geplant):
      danach fallen angerissene Elemente aus, bis der Riss durchläuft (Messwerte siehe unten).
   3. Lasteinleitung über Kontakt (Bolzen/Haken als Körper) statt Druck auf die gewählten Dreiecke; der erste
      Anriss beim Kran lag direkt an der Lastbohrung. Teil von „Umfeld mitrechnen“.
+     Vorprüfung mit dem vorhandenen „Gegenstück“ (Lastverteilung einmal linear bestimmt, dann fest), Kran ES101:
+     Schnell ohne Gegenstück 27,2 kg (Ringrand) → Kunststoff-Gegenstück 29,0 kg (Armwurzel), Stahl-Gegenstück
+     25,7 kg (Anriss 22,2 kg an der Stahlkante); Genau mit Kunststoff-Gegenstück 25,0 kg, wieder am Ringrand. Die
+     Lasteinleitung bewegt das Ergebnis also deutlich, aber eine feste Druckverteilung reicht nicht: am Ringrand
+     muss sich der Kontaktdruck mit dem Fließen umlagern können (echter Kontakt in der nichtlinearen Rechnung).
   4. Mit dem Kran kalibrieren und an einem zweiten, anderen Teil gegenprüfen (auch Biegefestigkeit statt
      Zugfestigkeit und Bruchdehnung als Messlängen-Mittelwert berücksichtigen).
 
