@@ -77,6 +77,18 @@ export interface NLInput {
   tol?: number;
   /** relative width to which the failure load is bracketed (default BRACKET = 2 %; review P4b: 5 % in fast mode) */
   bracket?: number;
+  /**
+   * averaging length of the failure criterion, mm (default NONLOCAL_LENGTH = 1 mm, about one extrusion width):
+   * the utilisation at a node is the weighted mean over the material within this distance (non-local), so the first
+   * crack no longer depends on how finely the mesh resolves a notch peak. 0: local (one node)
+   */
+  length?: number;
+  /**
+   * true (default): the first crack does not end the run. Cracked material (non-local utilisation ≥ 1) stops
+   * carrying load and the load is raised further; failure is when no equilibrium is found any more (the crack runs
+   * through or the part can carry no more). false: the run ends at the first crack (the earlier behaviour).
+   */
+  toLoadDrop?: boolean;
   /** at the start of each load step: factor tried, step, last equilibrium point, step cuts so far */
   progress?: (factor: number, step: number, last?: NLPoint, cuts?: number) => void;
   /** every Newton iteration: iteration in the step and relative residual ‖R‖/‖F‖ (progress display) */
@@ -123,6 +135,10 @@ export interface NLResult {
   cuts: number;
   /** the failure load lies between these load factors (last equilibrium, first failed step); null without failure */
   bracket: [number, number] | null;
+  /** first crack (failure criterion first reached, non-local): load factor, node, criterion; null: none */
+  crack: { factor: number; node: number; kind: NLFailure } | null;
+  /** elements that cracked (stopped carrying load) up to the last equilibrium */
+  eroded: number;
 }
 
 /** relative bracket of the failure load */
@@ -132,6 +148,12 @@ const MAX_NEWTON = 25;
 const STALL = 6;
 const MAX_CG = 400;
 const MAX_STORE = 8;
+/** averaging length of the failure criterion, mm (about one extrusion width) */
+export const NONLOCAL_LENGTH = 1;
+/** stiffness left in a cracked element (relative): carries practically nothing, keeps the system solvable */
+const ERODE = 1e-3;
+/** rounds of crack growth at one load (crack, re-equilibrate, crack again …) before the crack counts as running */
+const MAX_STAGGER = 12;
 
 export function runNonlinear(inp: NLInput): NLResult {
   const L = inp.levels[0];
@@ -178,7 +200,7 @@ export function runNonlinear(inp: NLInput): NLResult {
   const tU = f64(nDof);
   let cap = 256;
   const A: NLArrays = {
-    en: sh(en), elFill: sh(elFill), elMat: elMat && sh(elMat), elGeom: sh(inp.elGeom), nodeMat: inp.nodeMat ? sh(inp.nodeMat) : null,
+    en: sh(en), elFill: sh(elFill), elMat: elMat && sh(elMat), elGeom: sh(Float64Array.from(inp.elGeom)), nodeMat: inp.nodeMat ? sh(inp.nodeMat) : null,
     slotOf: sh(new Int32Array(nEl).fill(-1)), slotCtl: sh(Int32Array.of(0, cap)),
     epC: f64(cap * EP_SLOT), epT: f64(cap * EP_SLOT), cPl: f64(cap * CACHE_PL),
     cHS: geometric ? sh(new Float32Array(nEl * CACHE_HS)) : null,
@@ -403,7 +425,8 @@ export function runNonlinear(inp: NLInput): NLResult {
     // ductile damage: plastic strain increments since the last equilibrium weighted with the fracture strain of the
     // current stress state (compression does not tear the material), summed over the load history
     const dmg = new Float64Array(nN);
-    let util = 0, node = -1, disp = 0, maxS = 0, maxP = 0, kind: NLFailure = 'none';
+    utN.fill(0);
+    let disp = 0, maxS = 0, maxP = 0;
     const b = inp.printDir;
     for (let n = 0; n < nN; n++) {
       if (!inp.candidate[n]) continue;
@@ -427,11 +450,71 @@ export function runNonlinear(inp: NLInput): NLResult {
         const ul = layerEq(sn, tau) / mat.layer;
         if (ul > ut) { ut = ul; k = 'layer'; }
       }
-      if (ut > util) { util = ut; node = n; kind = k; }
+      utN[n] = ut; kindN[n] = KINDS.indexOf(k);
+    }
+    // non-local mean over the material within the averaging length (bell weights × nodal volume); cracked material
+    // (no nodal volume any more) does not count
+    let util = 0, node = -1, kind: NLFailure = 'none';
+    for (let n = 0; n < nN; n++) {
+      avgN[n] = 0;
+      if (!inp.candidate[n] || !(accW[n] > 0)) continue;
+      let v: number;
+      if (!stencil.length) v = utN[n];
+      else {
+        const gn = L.nodeGrid[n], gi = gn % gx, gj = Math.floor(gn / gx) % gy, gk = Math.floor(gn / (gx * gy));
+        let sw = 0, sv = 0;
+        for (let q = 0; q < stencil.length; q += 4) {
+          const a = gi + stencil[q], bb = gj + stencil[q + 1], c = gk + stencil[q + 2];
+          if (a < 0 || bb < 0 || c < 0 || a >= gx || bb >= gy || c >= gz) continue;
+          const m = L.gridToNode[a + gx * (bb + gy * c)];
+          if (m < 0 || !inp.candidate[m] || !(accW[m] > 0)) continue;
+          const w = stencil[q + 3] * accW[m];
+          sw += w; sv += w * utN[m];
+        }
+        v = sw > 0 ? sv / sw : utN[n];
+      }
+      avgN[n] = v;
+      if (v > util) { util = v; node = n; kind = KINDS[kindN[n]]; }
     }
     return { s, peeq, dmg, util, node, kind, disp, maxS, maxP };
   };
   /** damage and nodal plastic strain of the last equilibrium */
+  const KINDS: NLFailure[] = ['fracture', 'strength', 'layer'];
+  const utN = new Float64Array(nN), avgN = new Float64Array(nN), kindN = new Uint8Array(nN);
+  // averaging stencil on the node lattice: offsets (di, dj, dk) and bell weight (1 − r²/ℓ²)²
+  const gx = L.nx + 1, gy = L.ny + 1, gz = L.nz + 1;
+  const ell = inp.length ?? NONLOCAL_LENGTH;
+  const stencil: number[] = [];
+  if (ell > h) {
+    const R = Math.floor(ell / h);
+    for (let dk = -R; dk <= R; dk++) for (let dj = -R; dj <= R; dj++) for (let di = -R; di <= R; di++) {
+      const r2 = (di * di + dj * dj + dk * dk) * h * h;
+      if (r2 < ell * ell) stencil.push(di, dj, dk, (1 - r2 / (ell * ell)) ** 2);
+    }
+  }
+  // cracked elements (trial and last equilibrium) and the element weights to go back to
+  const eroded = new Uint8Array(nEl), erodedC = new Uint8Array(nEl);
+  const fillC = Float64Array.from(A.elFill), geomC = Float64Array.from(A.elGeom);
+  let nEroded = 0, nErodedC = 0;
+  /** elements whose nodes (mean of the evaluated ones) reached the non-local utilisation 1 stop carrying load */
+  const erode = (): number => {
+    let added = 0;
+    for (let e = 0; e < nEl; e++) {
+      if (eroded[e]) continue;
+      let sv = 0, c = 0;
+      for (let k = 0; k < 8; k++) {
+        const n = en[e * 8 + k];
+        if (!inp.candidate[n] || !(accW[n] > 0)) continue;
+        sv += avgN[n]; c++;
+      }
+      if (c === 0 || sv / c < 1) continue;
+      eroded[e] = 1; A.elFill[e] *= ERODE; A.elGeom[e] = 0; added++;
+    }
+    if (added) { nEroded += added; cacheOk = false; }
+    return added;
+  };
+  const restoreErosion = () => { A.elFill.set(fillC); A.elGeom.set(geomC); eroded.set(erodedC); nEroded = nErodedC; cacheOk = false; };
+  const commitErosion = () => { fillC.set(A.elFill); geomC.set(A.elGeom); erodedC.set(eroded); nErodedC = nEroded; };
   const dmgC = new Float64Array(nN), peeqC = new Float64Array(nN);
   const commitDamage = (o: { peeq: Float64Array; dmg: Float64Array }) => { dmgC.set(o.dmg); peeqC.set(o.peeq); };
 
@@ -453,10 +536,13 @@ export function runNonlinear(inp: NLInput): NLResult {
   let failure: NLFailure = 'none';
   let failFactor: number | null = null;
   let lamBad = Infinity;
+  let crack = null as NLResult['crack'];
   const done = (): NLResult => ({
     failFactor, failure, failNode, curve, steps, iterations: totalIter, cgIterations: cgTotal, cuts,
     bracket: failFactor !== null && failure !== 'ownWeight' && Number.isFinite(lamBad) ? [lam, lamBad] : null,
+    crack, eroded: nErodedC,
   });
+  const toDrop = inp.toLoadDrop !== false;
 
   // self weight alone
   if (inp.fG) {
@@ -475,6 +561,24 @@ export function runNonlinear(inp: NLInput): NLResult {
   let dl = Math.max(1e-9, inp.firstFactor);
   let badKind: NLFailure = 'none', badUtil = 0, badNode = -1;
   let lastUtil = curve[0].util;
+  /**
+   * whether the search ends: the failure load is bracketed. The first crack (failure criterion, not a collapse) only
+   * ends it without toLoadDrop; otherwise it is recorded and the run goes on with cracking material
+   */
+  const bracketed = (): boolean => {
+    if (!(Number.isFinite(lamBad) && lamBad - lam <= bracket * lamBad)) return false;
+    if (!toDrop || crack || badKind === 'collapse') return true;
+    crack = { factor: interp(), node: badNode, kind: badKind };
+    lamBad = Infinity; badKind = 'none'; badUtil = 0;
+    // first try one bracket width above the last equilibrium: if the crack runs through at once (brittle), that one
+    // failed attempt already brackets the failure load
+    dl = 0.99 * bracket * Math.max(lam, crack.factor);
+    return false;
+  };
+  /** load at which the criterion reaches 1, interpolated between the last equilibrium and the failed step */
+  const interp = () => badUtil > lastUtil
+    ? Math.min(lamBad, Math.max(lam, lam + ((lamBad - lam) * (1 - lastUtil)) / (badUtil - lastUtil)))
+    : lam;
   for (let step = 0; step < MAX_STEPS; step++) {
     let target = lam + dl;
     if (Number.isFinite(lamBad)) target = Math.min(target, 0.5 * (lam + lamBad));
@@ -502,12 +606,32 @@ export function runNonlinear(inp: NLInput): NLResult {
       dl = 0.25 * (target - lam);
       continue;
     }
-    const o = stressOut();
-    if (o.util >= 1) {
-      // failure criterion exceeded: bracket the failure load
+    let o = stressOut();
+    if (crack) {
+      // after the first crack: cracked material stops carrying load, re-equilibrate at the same load until the crack
+      // stops growing; no equilibrium (or a crack that keeps running) is the failure (load drop)
+      let held = true, iters = r.iterations;
+      for (let round = 0; ; round++) {
+        if (!erode()) break;
+        if (round >= MAX_STAGGER) { held = false; break; }
+        const r2 = equilibrate(target);
+        iters += r2.iterations;
+        if (!r2.converged) { held = false; break; }
+        o = stressOut();
+      }
+      if (!held) {
+        cuts++;
+        u.set(uC); alpha.set(aC); restoreErosion();
+        if (target < lamBad) { lamBad = target; badKind = crack.kind; badUtil = 0; badNode = crack.node; }
+        if (lamBad - lam <= bracket * lamBad) break;
+        continue;
+      }
+      r.iterations = iters;
+    } else if (o.util >= 1) {
+      // failure criterion exceeded: bracket the failure load (to load drop: the first crack)
       if (target < lamBad) { lamBad = target; badKind = o.kind; badUtil = o.util; badNode = o.node; }
       u.set(uC); alpha.set(aC); cacheOk = false;
-      if (lamBad - lam <= bracket * lamBad) break;
+      if (bracketed()) break;
       continue;
     }
     // equilibrium below failure: commit
@@ -515,26 +639,39 @@ export function runNonlinear(inp: NLInput): NLResult {
     uC.set(u); aC.set(alpha);
     commitPlastic();
     commitDamage(o);
+    commitErosion();
     lam = target;
     curve.push({ factor: lam, disp: o.disp, maxStress: o.maxS, maxPeeq: o.maxP, util: o.util, iterations: r.iterations });
     store(lam, o);
-    failNode = o.node;
-    if (Number.isFinite(lamBad) && lamBad - lam <= bracket * lamBad) break;
-    if (lam >= inp.maxFactor) break;
-    // step size: few Newton iterations / slow growth of the failure criterion -> larger steps
+    if (!crack) failNode = o.node;
     const growth = o.util - lastUtil;
     lastUtil = o.util;
+    const hadCrack = crack !== null;
+    if (bracketed()) break;
+    if (lam >= inp.maxFactor) break;
+    // the first crack was just bracketed: bracketed() set the first step after it
+    if (!hadCrack && crack) continue;
+    // step size: few Newton iterations / slow growth of the failure criterion -> larger steps
     let f = r.iterations <= 4 ? 1.6 : r.iterations <= 8 ? 1.15 : 0.6;
     if (growth > 0.15) f = Math.min(f, 0.15 / growth);
     dl = Math.max(dl * Math.max(0.25, f), 1e-3 * lam);
   }
   if (Number.isFinite(lamBad)) {
-    failure = badKind;
-    // failure criterion: interpolate between the last equilibrium and the failed step; collapse: last equilibrium
-    if (badKind !== 'collapse' && badUtil > lastUtil) {
-      failFactor = Math.min(lamBad, Math.max(lam, lam + ((lamBad - lam) * (1 - lastUtil)) / (badUtil - lastUtil)));
-      failNode = badNode;
-    } else failFactor = lam;
-  }
+    if (crack) {
+      // load drop after cracking: the last load that held. A collapse without any cracked element after load steps
+      // that held beyond the first crack stays a collapse; otherwise the crack (reached first) is the failure
+      failure = nErodedC > 0 || badKind !== 'collapse' || lam <= crack.factor ? crack.kind : 'collapse';
+      // no load step held after the first crack: the part fails at the crack (brittle, crack runs at once)
+      failFactor = Math.max(lam, Math.min(crack.factor, lamBad));
+      failNode = crack.node;
+    } else {
+      failure = badKind;
+      // failure criterion: interpolate between the last equilibrium and the failed step; collapse: last equilibrium
+      if (badKind !== 'collapse' && badUtil > lastUtil) {
+        failFactor = interp();
+        failNode = badNode;
+      } else failFactor = lam;
+    }
+  } else if (crack) failNode = crack.node;
   return done();
 }

@@ -529,6 +529,7 @@ table.compare.parts td:last-child { text-align: right; font-weight: 600; }
 .nl-curve .lin { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 4 3; }
 .nl-curve .nlc { fill: none; stroke: #2563eb; stroke-width: 2; }
 .nl-curve .fail { stroke: #dc2626; stroke-width: 1; stroke-dasharray: 2 3; }
+.nl-curve .crack { stroke: #d97706; stroke-width: 1; stroke-dasharray: 1 3; }
 .nl-curve .sel { fill: #f59e0b; }
 .nl-curve text { font-size: 10px; fill: var(--muted); }
 .nl-view select { margin-left: 8px; max-width: 100%; }

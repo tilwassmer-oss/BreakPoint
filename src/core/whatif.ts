@@ -128,6 +128,13 @@ export interface NonlinearData {
   steps: NonlinearStep[];
   /** the failure load lies between these factors (last equilibrium, first failed step); absent in older results */
   bracket?: [number, number] | null;
+  /**
+   * first crack (failure criterion first reached, averaged over NONLOCAL_LENGTH): load factor and place. The run went
+   * on with cracked material to the load drop (failFactor); absent in older results (there the first crack ended it)
+   */
+  crack?: { factor: number; point: Vec3 | null; kind: 'fracture' | 'strength' | 'layer' | 'collapse' | 'none' | 'ownWeight' } | null;
+  /** cracked elements (stopped carrying load) at the last equilibrium; absent in older results */
+  eroded?: number;
   /** Newton iterations and tangent products */
   iterations: number;
   cgIterations: number;
@@ -651,6 +658,7 @@ function scaleNonlinear(nl: NonlinearData, l: number): NonlinearData {
     failFactor: nl.failFactor === null ? null : nl.failFactor / l,
     linearFactor: nl.linearFactor / l,
     bracket: nl.bracket ? [nl.bracket[0] / l, nl.bracket[1] / l] : nl.bracket,
+    crack: nl.crack ? { ...nl.crack, factor: nl.crack.factor / l } : nl.crack,
     curve: nl.curve.map((p) => ({ ...p, factor: p.factor / l })),
     steps: nl.steps.map((s) => ({ ...s, factor: s.factor / l })),
   };

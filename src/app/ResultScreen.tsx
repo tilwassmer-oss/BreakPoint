@@ -564,6 +564,9 @@ function NonlinearSection(props: {
       info={help('nl.help', !props.advanced)}>
       <p class={`nl-fail ${nl.failure}`}><Icon name={nl.failure === 'none' ? 'check' : 'warn'} size={14} />{failText}
         {nl.failure === 'collapse' && <Info text={t('nl.collapseHelp')} />}</p>
+      {nl.crack && nl.crack.factor > 0 && (nl.failFactor === null || nl.crack.factor < 0.995 * nl.failFactor) && (
+        <p class="muted small">{t('nl.crack', { v: amount(nl.crack.factor) })} <Info text={t('nl.crackHelp')} /></p>
+      )}
       {nl.bracket && nl.failFactor !== null && <p class="muted small">{t('nl.bracket', { lo: amount(nl.bracket[0]), hi: amount(nl.bracket[1]) })} <Info text={t('nl.bracketHelp')} /></p>}
       {!same && <p class="warn">{t('nl.otherMaterial')}</p>}
       {nl.plastic && last && <p class="muted small">{t('nl.maxPeeq', { v: fmt(last.maxPeeq * 100, 2) })}</p>}
@@ -575,6 +578,9 @@ function NonlinearSection(props: {
           <polyline points={pts.map((c) => `${X(c.disp).toFixed(1)},${Y(c.factor).toFixed(1)}`).join(' ')} class="nlc" />
           {nl.failFactor !== null && nl.failure !== 'none' && (
             <line x1={P} y1={Y(nl.failFactor)} x2={W - 4} y2={Y(nl.failFactor)} class="fail" />
+          )}
+          {nl.crack && nl.crack.factor > 0 && (nl.failFactor === null || nl.crack.factor < 0.995 * nl.failFactor) && (
+            <line x1={P} y1={Y(nl.crack.factor)} x2={W - 4} y2={Y(nl.crack.factor)} class="crack" />
           )}
           {stepPt && <circle cx={X(stepPt.disp)} cy={Y(stepPt.factor)} r={4} class="sel" />}
           <text x={P - 4} y={10} text-anchor="end">{inForce ? (props.unit === 'N' ? 'N' : 'kg') : '%'}</text>

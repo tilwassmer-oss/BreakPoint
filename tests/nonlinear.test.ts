@@ -3,7 +3,7 @@ import { runAnalysis } from '../src/core/analysis';
 import { DEFAULT_LIMITS } from '../src/core/evaluate';
 import { DEFAULT_MATERIALS, flowCurve, type Material } from '../src/core/materials';
 import { evaluateScenario, nonlinearStepData, scaleResult } from '../src/core/whatif';
-import { beam, facesWithNormal, relErr } from './helpers';
+import { beam, boxWithHoleY, facesWithNormal, relErr } from './helpers';
 
 const S235 = DEFAULT_MATERIALS.find((m) => m.id === 's235')!;
 const G = 9.81;
@@ -82,6 +82,36 @@ describe('non-linear analysis', () => {
     expect(relErr(-w, 0.302 * L)).toBeLessThan(0.06);
     expect(-w).toBeLessThan(0.99 * (L / 3));
   }, 240000);
+
+  it('plate with a hole: averaged first crack, then cracking up to the load drop (PLA)', () => {
+    // 24 × 2 × 12 mm, hole Ø 4 mm in the middle, pulled along x; h = 0.5 mm (averaging length 1 mm = 2 voxels)
+    const m = boxWithHoleY(24, 2, 12, 12, 6, 2);
+    const pla = DEFAULT_MATERIALS.find((x) => x.id === 'pla')!;
+    const run = (nonlinear: { length?: number; toLoadDrop?: boolean }) => runAnalysis({
+      mesh: m, material: pla, voxelSize: 0.5, selfWeight: false,
+      fixed: facesWithNormal(m, 0, -1), loads: [{ triangles: facesWithNormal(m, 0, 1), kg: 100, dir: [1, 0, 0] }],
+      nonlinear: { plastic: true, geometric: false, ...nonlinear },
+    }).data.nonlinear!;
+    // earlier behaviour: one node, the first crack is the failure
+    const local = run({ length: 0, toLoadDrop: false });
+    expect(local.crack).toBeNull();
+    expect(local.failure).toBe('fracture');
+    // default: averaged over 1 mm, go on after the first crack
+    const nl = run({});
+    expect(nl.crack).not.toBeNull();
+    expect(nl.crack!.kind).toBe('fracture');
+    // the peak at the hole edge is no longer decisive on its own: the averaged first crack comes clearly later
+    expect(nl.crack!.factor).toBeGreaterThan(1.15 * local.failFactor!);
+    // the part breaks at or after the first crack, never before; bracketed to 2 %
+    expect(nl.failure).toBe('fracture');
+    expect(nl.failFactor!).toBeGreaterThanOrEqual(nl.crack!.factor);
+    const [lo, hi] = nl.bracket!;
+    expect(hi - lo).toBeLessThanOrEqual(0.02 * hi + 1e-12);
+    // the load stays below the strength of the gross section (Rm · 12 · 2)
+    expect(nl.failFactor! * 100 * G).toBeLessThan(flowCurve(pla).ultimate * 24);
+    // the curve only holds equilibria: increasing load
+    for (let i = 1; i < nl.curve.length; i++) expect(nl.curve[i].factor).toBeGreaterThan(nl.curve[i - 1].factor);
+  }, 300000);
 
   describe('evaluation', () => {
     const m = beam(20, 4, 4);

@@ -84,6 +84,10 @@ export interface NonlinearOptions {
   caseIndex?: number;
   /** stop at this load factor of the case instead of searching the failure load */
   upTo?: number;
+  /** averaging length of the failure criterion, mm (default 1 mm; 0: at one node) */
+  length?: number;
+  /** false: the first crack is the failure (earlier behaviour); default: go on to the load drop */
+  toLoadDrop?: boolean;
 }
 
 export interface AnalysisPart {
@@ -1163,6 +1167,7 @@ function analysisImpl(inp: AnalysisInput, progress: ProgressFn, opts: RunOptions
       printDir: b, firstFactor: Math.min(first, nl.upTo ?? Infinity), maxFactor: nl.upTo ?? (nl.plastic ? 25 : 10) * lamS, postNodal: post, tol: NL_TOL, prof: opts.prof, pool: opts.pool,
       // review P4b: in fast mode the failure load is bracketed to 5 % (accurate: 2 %), shown as an interval
       bracket: inp.mode === 'fast' ? 0.05 : undefined,
+      length: nl.length, toLoadDrop: nl.toLoadDrop,
       progress: (f, step, last, cuts) => progress('nonlinear', nlFrac = Math.min(0.99, f / Math.max(lamS * (nl.plastic ? 3 : 1.5), 1e-12)), {
         nlStep: step + 1, nlTarget: f, nlFactor: last?.factor, nlUtil: last?.util, nlDisp: last?.disp, nlCuts: cuts, nlKg: caseInfo[ci].totalKg,
         nlNewton: 0, nlTol: NL_TOL,
@@ -1184,6 +1189,11 @@ function analysisImpl(inp: AnalysisInput, progress: ProgressFn, opts: RunOptions
       linearFactor: lamS,
       curve: r.curve, steps, iterations: r.iterations, cgIterations: r.cgIterations, seconds: (performance.now() - t1) / 1000,
       bracket: r.bracket,
+      crack: r.crack && {
+        factor: r.crack.factor, kind: r.crack.kind,
+        point: r.crack.node >= 0 ? [coords[r.crack.node * 3], coords[r.crack.node * 3 + 1], coords[r.crack.node * 3 + 2]] : null,
+      },
+      eroded: r.eroded,
       flow: nlMats.map((m) => m.curve),
       material: { id: material.id, E: material.E, strength: material.strength, density: material.density, elongation: material.elongation, compression: compressionRatio(material) },
       printDir: b,

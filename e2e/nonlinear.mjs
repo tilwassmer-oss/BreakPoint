@@ -40,7 +40,7 @@ await page.getByRole('button', { name: 'Berechnen' }).click();
 await page.locator('.long-run').waitFor({ timeout: 3000 }).catch(() => {});
 res.longRunAsked = await page.locator('.long-run').count() === 1;
 if (res.longRunAsked) await page.locator('[data-long-anyway]').click();
-await page.locator('.result-panel').waitFor({ timeout: 600000 });
+await page.locator('.result-panel').waitFor({ timeout: 900000 });
 await page.waitForTimeout(400);
 await page.locator('section.bk .fold-btn').click();
 await page.locator('section.nl .fold-btn').click();
@@ -49,6 +49,9 @@ res.bucklingText = (await page.locator('section.bk').innerText()).replace(/\n+/g
 res.nlSection = await page.locator('section.nl').count() === 1;
 res.nlText = (await page.locator('section.nl').innerText()).replace(/\n+/g, ' | ');
 res.curve = await page.locator('svg.nl-curve polyline').count() === 1;
+// first crack (hint) when the run went on after it: text and a second line in the curve
+res.crackHint = res.nlText.includes('Erster Anriss');
+res.crackLine = await page.locator('svg.nl-curve line.crack').count();
 await page.screenshot({ path: `${out}/nl-result.png` });
 // buckling mode view
 const modeBox = page.getByLabel('Knickform zeigen');
