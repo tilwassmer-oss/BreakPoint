@@ -418,5 +418,17 @@ Ebenfalls für später notiert (Wunsch, noch nicht geplant):
   - Heute endet die Rechnung beim ersten Versagen (Bruchlast auf 2 % bzw. 5 % eingegrenzt), bei Kollaps oder an der
     Obergrenze (`runNonlinear`).
 
+- **Nichtlinear: realistischere Bruchlast (Abgleich mit Versuchen, z. B. Kran ES101).** Heute meldet die Rechnung
+  „Bruch“, sobald an einem einzigen Knoten die Schädigung 1 erreicht ist. Das ist zu pessimistisch und hängt vom
+  Netz ab (Kran: schnell 0,54 mm ≈ 24 kg, genau 0,27 mm 18 kg, echt > 30 kg; feiner = früherer „Bruch“). Geplant:
+  1. Schädigung über eine kleine Länge mitteln (etwa 1 mm, ungefähr eine Linienbreite) statt am Einzelknoten,
+     damit das Ergebnis netzunabhängig wird.
+  2. Versagen erst bei echtem Lastabfall melden (Anriss durch den Querschnitt bzw. tragbare Last sinkt); den ersten
+     Anriss nur als Hinweis zeigen. Passt zur neuen Abbruchbedingung oben.
+  3. Lasteinleitung über Kontakt (Bolzen/Haken als Körper) statt Druck auf die gewählten Dreiecke; der erste
+     Anriss beim Kran lag direkt an der Lastbohrung. Teil von „Umfeld mitrechnen“.
+  4. Mit dem Kran kalibrieren und an einem zweiten, anderen Teil gegenprüfen (auch Biegefestigkeit statt
+     Zugfestigkeit und Bruchdehnung als Messlängen-Mittelwert berücksichtigen).
+
 ## Lizenzen
 three.js (MIT), Preact (MIT), occt-import-js (LGPL-2.1, OpenCascade) – siehe `node_modules/*/LICENSE`.
