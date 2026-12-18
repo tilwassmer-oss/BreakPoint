@@ -465,7 +465,7 @@ Ebenfalls für später notiert (Wunsch, noch nicht geplant):
   | Wandwinkel (Beispiel), 5 kg, Kunststoff-Gegenstück, Node | 49,0 kg ohne Gegenstück | Bruch 50,4 kg | 102 / 257 s |
   | derselbe im Browser (e2e) | 47,5 kg ohne Gegenstück | Bruch 48,7 kg | 8,5 / ~18 min (parallel belastet) |
   | Kran ES101, Schnell, Kunststoff-Gegenstück | Kollaps 29,0 kg (Anriss 28,8) | Bruch 29,9 kg an der Armwurzel | 366 / 572 s |
-  | Kran ES101, Genau, Kunststoff-Gegenstück | 25,0 kg am Ringrand | ES101_ACC | ES101_ACC_T |
+  | Kran ES101, Genau, Kunststoff-Gegenstück | 25,0 kg am Ringrand | hält 27,45 kg, Bruch zwischen 27,45 und 28,21 kg eingegrenzt (Lauf nach 2 h abgebrochen) | 4453 / > 7070 s |
 
   Abweichungen vom Plan: Kein Bolzen als eigener Körper, sondern das vorhandene Gegenstück (starrer Körper mit
   Gelenk, Federn normal c, tangential 0,05·c) wird in der nichtlinearen Rechnung mitgelöst. Die berührenden Knoten
@@ -473,7 +473,8 @@ Ebenfalls für später notiert (Wunsch, noch nicht geplant):
   Lastschritt; wechselt die Auflage im Kreis, dürfen Knoten nur noch abheben): mit dem direkten Ansatz konvergierte
   Newton bei steifen Gegenstücken nicht. Die Auflage ist daher nach dem letzten Lastschritt nicht immer exakt
   (Knoten können wenig ziehen oder eindringen). Kein Reibungsmodell (tangential pauschal 5 %). Kontakt kostet bei
-  weichen Gegenstücken etwa 1,5×, bei Stahl/starr 4–6× Rechenzeit.
+  weichen Gegenstücken etwa 1,5–2,5×, bei Stahl/starr 4–6× Rechenzeit. Die Genau-Rechnung am Kran ist damit
+  über 2 h lang; dort ist die Rechenzeit der Flaschenhals.
 
 ## Lizenzen
 three.js (MIT), Preact (MIT), occt-import-js (LGPL-2.1, OpenCascade) – siehe `node_modules/*/LICENSE`.
