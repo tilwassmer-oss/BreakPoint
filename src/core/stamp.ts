@@ -34,7 +34,7 @@ export const TANGENTIAL = 0.05;
 const MAX_ACTIVE_SET = 6;
 
 /** Copy of the fine level with extra grounded springs (its own penalty, diagonal and prolongation). */
-function withSprings(L0: Level, extra: Map<number, Float64Array>): Level {
+export function withSprings(L0: Level, extra: Map<number, Float64Array>): Level {
   const blocks = new Map<number, Float64Array>();
   for (let i = 0; i < L0.penNode.length; i++) blocks.set(L0.penNode[i], L0.penS.slice(i * 6, i * 6 + 6));
   for (const [n, b] of extra) {
@@ -47,15 +47,24 @@ function withSprings(L0: Level, extra: Map<number, Float64Array>): Level {
   return L;
 }
 
+/** spring block of node i: k A (n nᵀ + τ (I − n nᵀ)), symmetric 3×3 as (xx, yy, zz, xy, yz, zx) */
+export function stampBlock(inp: StampInput, i: number): Float64Array {
+  const k = inp.k[i] * inp.area[i], [nx, ny, nz] = inp.n[i], t = TANGENTIAL;
+  const a = (p: number, q: number, same: boolean) => k * (t * (same ? 1 : 0) + (1 - t) * p * q);
+  return Float64Array.from([a(nx, nx, true), a(ny, ny, true), a(nz, nz, true), a(nx, ny, false), a(ny, nz, false), a(nz, nx, false)]);
+}
+
+/** only a counterpart that presses can lift off; one that pulls must be attached (glued, hooked) and stays bonded */
+export function stampUnilateral(inp: StampInput): boolean {
+  let fn = 0;
+  for (let i = 0; i < inp.nodes.length; i++) for (let d = 0; d < 3; d++) fn += inp.F[d] * inp.area[i] * inp.n[i][d];
+  return fn < 0;
+}
+
 /** Contact forces per node (same order as inp.nodes), or null if the system is singular. */
 export function stampForces(L0: Level, Ke1: Float64Array, E: number, inp: StampInput, tol = 1e-8): Vec3[] | null {
   const m = inp.nodes.length;
-  // spring block per node: k A (n nᵀ + τ (I − n nᵀ)), symmetric 3×3 as (xx, yy, zz, xy, yz, zx)
-  const block = (i: number): Float64Array => {
-    const k = inp.k[i] * inp.area[i], [nx, ny, nz] = inp.n[i], t = TANGENTIAL;
-    const a = (p: number, q: number, same: boolean) => k * (t * (same ? 1 : 0) + (1 - t) * p * q);
-    return Float64Array.from([a(nx, nx, true), a(ny, ny, true), a(nz, nz, true), a(nx, ny, false), a(ny, nz, false), a(nz, nx, false)]);
-  };
+  const block = (i: number) => stampBlock(inp, i);
   const mul = (b: Float64Array, v: Vec3): Vec3 => [
     b[0] * v[0] + b[3] * v[1] + b[5] * v[2], b[3] * v[0] + b[1] * v[1] + b[4] * v[2], b[5] * v[0] + b[4] * v[1] + b[2] * v[2],
   ];
@@ -69,10 +78,7 @@ export function stampForces(L0: Level, Ke1: Float64Array, E: number, inp: StampI
     const [rx, ry, rz] = r[i];
     return j === 3 ? [0, -rz, ry] : j === 4 ? [rz, 0, -rx] : [-ry, rx, 0];
   };
-  // only a counterpart that presses can lift off; one that pulls must be attached (glued, hooked) and stays bonded
-  let fn = 0;
-  for (let i = 0; i < m; i++) for (let d = 0; d < 3; d++) fn += inp.F[d] * inp.area[i] * inp.n[i][d];
-  const unilateral = fn < 0;
+  const unilateral = stampUnilateral(inp);
   let out: Vec3[] | null = null;
   for (let pass = 0; pass < MAX_ACTIVE_SET; pass++) {
     const extra = new Map<number, Float64Array>();
@@ -133,7 +139,7 @@ export function stampForces(L0: Level, Ke1: Float64Array, E: number, inp: StampI
 }
 
 /** Solve the symmetric 6×6 system with a pseudo-inverse (modes the face cannot take, e.g. rotation of a line). */
-function pinvSolve(M: Float64Array, b: number[]): number[] | null {
+export function pinvSolve(M: Float64Array, b: number[]): number[] | null {
   const n = 6;
   const A = Float64Array.from(M);
   const V = new Float64Array(36);

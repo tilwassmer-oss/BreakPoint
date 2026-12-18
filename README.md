@@ -263,7 +263,7 @@ Default-Branch auf GitHub Pages (Repo-Einstellung *Pages → Source: GitHub Acti
 | Lagerungen | *Fest*: alle Knoten-Freiheitsgrade gesperrt. *Gleitend* / *Bolzen*: Penalty-Federn k·n nᵀ je Knoten (Flächennormale bzw. radial an der ganzen Wand, axial nur auf einem Knotenring in Wandmitte; Achse per Zylinder-Fit, auch bei Fasen/Senkungen), matrixfrei und im Multigrid mitvergröbert. Vorab Starrkörper-Check (Rang der 6×6-Gram-Matrix je Bauteil) → klare Meldung bei unzureichender Lagerung | `src/core/supports.ts` |
 | Was wäre wenn | linear ⇒ je Knoten werden Spannungstensor und Verschiebung für Eigengewicht und jeden Lastfall gespeichert: σ = ρσ_G + λσ_c. Last λ, Dichte ρ, E-Modul und Druckrichtung lassen sich so exakt umrechnen (gleiches ν vorausgesetzt) | `src/core/whatif.ts` |
 | Nachgiebige Lager | Jedes Lager hat ein **Gegenstück** (starr, Stahl, Alu, Holz, Kunststoff, Gummi; neue Lager: Stahl; wählbar nur in Advanced, Essential rechnet immer mit Stahl). Statt idealer Sperrung elastische Bettung (Winkler-Federn je Knoten, Fläche × c) mit der Steifigkeit eines Stempels auf elastischem Halbraum: c = E/((1−ν²)·0,88·√A), gedeckelt durch die Penalty-Steifigkeit. Fest: Federn in den gesperrten Achsen, Gleitend/Bolzen: in ihren Richtungen. Der Rand einer Einspannung bleibt eine verklebte Ecke (Spitze wächst mit der Netzfeinheit) und bleibt von der Bewertung ausgenommen | `src/core/supports.ts`, `src/core/analysis.ts` |
-| Lasteinleitung über Gegenstück | Kraft auf Fläche/Kreis optional (nur Advanced; Essential: direkt) über ein Gegenstück (starr oder Material): starrer Körper mit Gelenk im Flächenschwerpunkt, über Kontaktfedern (normal c, tangential 0,05·c) an die Fläche gekoppelt. Mit A = K + S und Starrkörperabbildung B: Z = A⁻¹SB (6 rechte Seiten, ein Block-CG), (BᵀSB − BᵀSZ) q = [F; 0], Kontaktkräfte f = S(Bq − u). Drückt das Gegenstück, heben gezogene Knoten ab (Active-Set, ≤ 6 Durchgänge); zieht es, bleibt es verbunden. Ergebnis ersetzt die gleichmäßige Verteilung (Lastfälle, Was-wäre-wenn, nichtlinear, Knicken unverändert). **Punktlasten** nie mehr auf einzelne Knoten: Kontaktfläche Radius ≥ 1,5 Voxel mit Hertz-Druck √(1 − (d/a)²) | `src/core/stamp.ts`, `src/core/loads.ts` |
+| Lasteinleitung über Gegenstück | Kraft auf Fläche/Kreis optional (nur Advanced; Essential: direkt) über ein Gegenstück (starr oder Material): starrer Körper mit Gelenk im Flächenschwerpunkt, über Kontaktfedern (normal c, tangential 0,05·c) an die Fläche gekoppelt. Mit A = K + S und Starrkörperabbildung B: Z = A⁻¹SB (6 rechte Seiten, ein Block-CG), (BᵀSB − BᵀSZ) q = [F; 0], Kontaktkräfte f = S(Bq − u). Drückt das Gegenstück, heben gezogene Knoten ab (Active-Set, ≤ 6 Durchgänge); zieht es, bleibt es verbunden. Ergebnis ersetzt die gleichmäßige Verteilung (Lastfälle, Was-wäre-wenn, Knicken unverändert). **Nichtlinear** wird der Kontakt in jedem Lastschritt mitgelöst (`NLStamp` in `nonlinear.ts`): Gegenstück kondensiert, q = M⁺(λ[F; 0] + BᵀSu) mit M = BᵀSB über die berührenden Knoten, Kontaktkraft f = S(Bq − u), Tangente S − SBM⁺BᵀS; berührende Knoten werden nach jedem konvergierten Newton neu bestimmt (gezogene heben ab, eindringende kommen hinzu; ≤ 3 Runden je Schritt, bei Zyklen nur noch Abheben), Start mit der Auflage der linearen Lösung; Vorkonditionierer mit den Kontaktfedern **Punktlasten** nie mehr auf einzelne Knoten: Kontaktfläche Radius ≥ 1,5 Voxel mit Hertz-Druck √(1 − (d/a)²) | `src/core/stamp.ts`, `src/core/loads.ts` |
 | Lasten | Kraft flächengewichtet; Punkt-/Kreislast auf die Oberflächenknoten im Radius um den Klickpunkt (Punkt: Hertz-Fläche, s. o.; Kreise < 2 Schnell-Voxel werden wie Einspannungen von der Bewertung ausgenommen); Fernlast/Drehmoment RBE3-artig (f_i = w_i·θ×r_i, θ = I⁻¹M); Lagerlast cosinusgewichtet max(0, −n·d) | `src/core/loads.ts` |
 | Lagerkräfte | gesperrte Freiheitsgrade: f − K·u; Penalty-Lager: S·u – Summe = Gesamtlast | `src/core/analysis.ts` |
 | Schichthaftung | Normal-/Schubspannung auf der Schichtebene: √(max(σn,0)² + 3τ²) ≤ σ_zul·Schichtfaktor (Schubfestigkeit der Fuge = Zugfestigkeit/√3) | `src/core/tensor.ts` |
@@ -423,8 +423,8 @@ Ebenfalls für später notiert (Wunsch, noch nicht geplant):
   1. ~~Schädigung über eine kleine Länge mitteln~~ **umgesetzt**: Kriterium gemittelt über ℓ = 1 mm (`NONLOCAL_LENGTH`).
   2. ~~Versagen erst bei echtem Lastabfall melden~~ **umgesetzt**: der erste Anriss wird nur als Hinweis gezeigt,
      danach fallen angerissene Elemente aus, bis der Riss durchläuft (Messwerte siehe unten).
-  3. Lasteinleitung über Kontakt (Bolzen/Haken als Körper) statt Druck auf die gewählten Dreiecke; der erste
-     Anriss beim Kran lag direkt an der Lastbohrung. Teil von „Umfeld mitrechnen“.
+  3. ~~Lasteinleitung über Kontakt in der nichtlinearen Rechnung~~ **umgesetzt** für Lasten über ein Gegenstück
+     (Messwerte siehe unten); ein Bolzen/Haken als eigener Körper bleibt Teil von „Umfeld mitrechnen“.
      Vorprüfung mit dem vorhandenen „Gegenstück“ (Lastverteilung einmal linear bestimmt, dann fest), Kran ES101:
      Schnell ohne Gegenstück 27,2 kg (Ringrand) → Kunststoff-Gegenstück 29,0 kg (Armwurzel), Stahl-Gegenstück
      25,7 kg (Anriss 22,2 kg an der Stahlkante); Genau mit Kunststoff-Gegenstück 25,0 kg, wieder am Ringrand. Die
@@ -452,6 +452,26 @@ Ebenfalls für später notiert (Wunsch, noch nicht geplant):
   (27,2 vs. 23,4 kg, vorher 26,4 vs. 22,6 kg): er kommt dort von der Spannungsspitze an der Lastbohrung, die mit
   feinerem Netz schärfer aufgelöst wird, nicht vom Kriterium selbst. Rechenzeit: ein zusätzlicher
   Lastschritt nach dem Anriss (Wandwinkel 111 s → 131 s); wächst der Riss stabil, entsprechend mehr.
+
+  Messwerte zu 3 (Kontakt des Gegenstücks in der nichtlinearen Rechnung, Last über Gegenstück):
+
+  | Fall | feste lineare Verteilung | Kontakt mitgelöst | Rechenzeit fest / Kontakt |
+  |---|---|---|---|
+  | Balken 40 × 6 × 6 PLA, Kunststoff-Gegenstück, elastisch | – | max. Verschiebungsdifferenz 0,35 % | 1,5 / 1,6 s |
+  | derselbe, Bruchlast (Faktor) | 14,29 | Anriss 14,20, Bruch 14,29 | 8 / 12 s |
+  | derselbe, Stahl-Gegenstück, elastisch | – | 5,5 % (andere Auflage: Knoten heben ab) | 1,2 / 3,0 s |
+  | derselbe, Stahl-Gegenstück, Bruchlast | 14,29 | Anriss 14,20, Bruch 14,29 | 8 / 31 s |
+  | derselbe, starres Gegenstück, Bruchlast | 11,88 (Kantenspitze) | Anriss 14,19 (Druck lagert um) | 7 / 44 s |
+  | Kran ES101, Schnell, Kunststoff-Gegenstück | Kollaps 29,0 kg (Anriss 28,8) | Bruch 29,9 kg an der Armwurzel | 366 / 572 s |
+  | Kran ES101, Genau, Kunststoff-Gegenstück | 25,0 kg am Ringrand | ES101_ACC | ES101_ACC_T |
+
+  Abweichungen vom Plan: Kein Bolzen als eigener Körper, sondern das vorhandene Gegenstück (starrer Körper mit
+  Gelenk, Federn normal c, tangential 0,05·c) wird in der nichtlinearen Rechnung mitgelöst. Die berührenden Knoten
+  werden nicht in jeder Newton-Iteration, sondern nach jedem konvergierten Newton neu bestimmt (höchstens 3 Runden je
+  Lastschritt; wechselt die Auflage im Kreis, dürfen Knoten nur noch abheben): mit dem direkten Ansatz konvergierte
+  Newton bei steifen Gegenstücken nicht. Die Auflage ist daher nach dem letzten Lastschritt nicht immer exakt
+  (Knoten können wenig ziehen oder eindringen). Kein Reibungsmodell (tangential pauschal 5 %). Kontakt kostet bei
+  weichen Gegenstücken etwa 1,5×, bei Stahl/starr 4–6× Rechenzeit.
 
 ## Lizenzen
 three.js (MIT), Preact (MIT), occt-import-js (LGPL-2.1, OpenCascade) – siehe `node_modules/*/LICENSE`.

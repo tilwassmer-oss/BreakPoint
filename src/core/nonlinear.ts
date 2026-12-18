@@ -31,6 +31,7 @@ import type { Hex8 } from './hex8';
 import { fractureStrainFactor, type FlowCurve } from './materials';
 import type { Vec3 } from './mesh';
 import { CACHE_HS, CACHE_PL, EP_SLOT, nlContext, OP_COND_GATHER, OP_COND_SCATTER, OP_EVAL, OP_EVAL_OUT, OP_TANGENT, type NLArrays, type NLParams } from './nlkernels';
+import { pinvSolve } from './stamp';
 import { equivalentStress, layerEq, layerStress, vonMises6 } from './tensor';
 
 export interface NLMaterial {
@@ -41,6 +42,23 @@ export interface NLMaterial {
   strength: number;
   /** characteristic strength across the layers, MPa (null: not printed / no layer check) */
   layer: number | null;
+}
+
+/** a counterpart touching the face (see stamp.ts): node ids, spring blocks, rigid-body map, normals, force per λ */
+export interface NLStamp {
+  nodes: Int32Array;
+  /** symmetric 3×3 spring block per node (xx, yy, zz, xy, yz, zx) */
+  blocks: Float64Array;
+  /** position of each node relative to the hinge (reference point), 3 per node */
+  r: Float64Array;
+  /** outward normal per node, 3 per node */
+  n: Float64Array;
+  /** force at the hinge for load factor 1 (N) */
+  F: Vec3;
+  /** the counterpart presses: nodes that would be pulled lift off */
+  unilateral: boolean;
+  /** touching nodes at the start (default: all) */
+  touching?: Uint8Array;
 }
 
 export interface NLInput {
@@ -62,6 +80,14 @@ export interface NLInput {
   /** self weight (constant) and the load case that is scaled with λ */
   fG: Float64Array | null;
   fL: Float64Array;
+  /**
+   * loads introduced through a counterpart (stamp), not contained in fL: a rigid body with a hinge at the reference
+   * point carries λ·F and touches the face through contact springs. The contact is solved with the part in every
+   * Newton iteration (where it presses, where it lifts off), so the pressure can move when the part yields
+   */
+  stamps?: NLStamp[];
+  /** multigrid levels for the preconditioner (default: levels); with stamps: the model plus their springs */
+  precondLevels?: Level[];
   plastic: boolean;
   geometric: boolean;
   /** nodes where failure is checked (not at singular clamp rims / point loads) */
@@ -146,6 +172,8 @@ const BRACKET = 0.02;
 const MAX_STEPS = 150;
 const MAX_NEWTON = 25;
 const STALL = 6;
+/** updates of the touching nodes of a counterpart per load step */
+const MAX_CONTACT_ROUNDS = 3;
 const MAX_CG = 400;
 const MAX_STORE = 8;
 /** averaging length of the failure criterion, mm (about one extrusion width) */
@@ -223,6 +251,118 @@ export function runNonlinear(inp: NLInput): NLResult {
     runner?.update({ epC: A.epC, epT: A.epT, cPl: A.cPl });
     A.slotCtl[1] = cap;
   };
+  // counterparts (stamps): the rigid-body DOFs q are condensed exactly. With S the springs of the touching nodes and
+  // B the rigid-body map (u_i = t + θ × r_i): M q = λ [F; 0] + Bᵀ S u, M = Bᵀ S B, contact force on the part
+  // f = S (B q − u); its stiffness (to subtract from the part's forces) S − S B M⁺ Bᵀ S
+  let lamNow = 0;
+  const stamps = (inp.stamps ?? []).map((st) => {
+    const m = st.nodes.length;
+    // B_i (3 × 6, row-major) and S_i B_i
+    const B = new Float64Array(m * 18), SB = new Float64Array(m * 18);
+    for (let i = 0; i < m; i++) {
+      const rx = st.r[i * 3], ry = st.r[i * 3 + 1], rz = st.r[i * 3 + 2];
+      const cols = [[1, 0, 0], [0, 1, 0], [0, 0, 1], [0, -rz, ry], [rz, 0, -rx], [-ry, rx, 0]];
+      const b = st.blocks.subarray(i * 6, i * 6 + 6);
+      for (let j = 0; j < 6; j++) {
+        const [x, y, z] = cols[j];
+        B[i * 18 + j] = x; B[i * 18 + 6 + j] = y; B[i * 18 + 12 + j] = z;
+        SB[i * 18 + j] = b[0] * x + b[3] * y + b[5] * z;
+        SB[i * 18 + 6 + j] = b[3] * x + b[1] * y + b[4] * z;
+        SB[i * 18 + 12 + j] = b[5] * x + b[4] * y + b[2] * z;
+      }
+    }
+    return { st, m, B, SB, active: st.touching && st.touching.some((v) => v) ? Uint8Array.from(st.touching) : new Uint8Array(m).fill(1), Mp: new Float64Array(36), q: new Float64Array(6), nActive: m };
+  });
+  /** pseudo-inverse of the 6 × 6 matrix M (columns: solutions for the unit vectors) */
+  const pinv6 = (M: Float64Array, out: Float64Array): boolean => {
+    for (let j = 0; j < 6; j++) {
+      const e = [0, 0, 0, 0, 0, 0];
+      e[j] = 1;
+      const x = pinvSolve(M, e);
+      if (!x) return false;
+      for (let i = 0; i < 6; i++) out[i * 6 + j] = x[i];
+    }
+    return true;
+  };
+  /** while true the touching nodes stay as they are (Newton converges for a fixed set; equilibrate updates it) */
+  let stampFrozen = true;
+  /** when the updates cycle, nodes may only lift off any more */
+  let stampLiftOnly = false;
+  /** contact of every stamp at the current u, forces subtracted from fu; unless frozen, the active set is updated
+   * from the current state */
+  function stampForces(): void {
+    for (const sp of stamps) {
+      const { st, m, SB, B, active, Mp, q } = sp;
+      const eps = 1e-6 * Math.abs(lamNow) * Math.hypot(...st.F);
+      const M = new Float64Array(36), rhs = new Float64Array(6);
+      const f = new Float64Array(m * 3);
+      for (let pass = 0; pass < 2; pass++) {
+        M.fill(0); rhs.fill(0);
+        for (let j = 0; j < 3; j++) rhs[j] = lamNow * st.F[j];
+        for (let i = 0; i < m; i++) {
+          if (!active[i]) continue;
+          const n3 = st.nodes[i] * 3, o = i * 18;
+          for (let a = 0; a < 6; a++) {
+            for (let d = 0; d < 3; d++) rhs[a] += SB[o + d * 6 + a] * u[n3 + d];
+            for (let c = 0; c < 6; c++) M[a * 6 + c] += B[o + a] * SB[o + c] + B[o + 6 + a] * SB[o + 6 + c] + B[o + 12 + a] * SB[o + 12 + c];
+          }
+        }
+        if (!pinv6(M, Mp)) { Mp.fill(0); q.fill(0); }
+        else for (let a = 0; a < 6; a++) { let v = 0; for (let c = 0; c < 6; c++) v += Mp[a * 6 + c] * rhs[c]; q[a] = v; }
+        // forces of all nodes (inactive ones: as if touching) and the new active set
+        let changed = false, nAct = 0;
+        for (let i = 0; i < m; i++) {
+          const n3 = st.nodes[i] * 3, o = i * 18, b = i * 6;
+          const d = [0, 1, 2].map((k) => { let v = -u[n3 + k]; for (let c = 0; c < 6; c++) v += B[o + k * 6 + c] * q[c]; return v; });
+          const bl = st.blocks;
+          f[i * 3] = bl[b] * d[0] + bl[b + 3] * d[1] + bl[b + 5] * d[2];
+          f[i * 3 + 1] = bl[b + 3] * d[0] + bl[b + 1] * d[1] + bl[b + 4] * d[2];
+          f[i * 3 + 2] = bl[b + 5] * d[0] + bl[b + 4] * d[1] + bl[b + 2] * d[2];
+          // pressing: force on the part against its outward normal
+          // (one update per converged state: lifted nodes that would press again, touching ones that pull)
+          const fn = f[i * 3] * st.n[i * 3] + f[i * 3 + 1] * st.n[i * 3 + 1] + f[i * 3 + 2] * st.n[i * 3 + 2];
+          const want = !st.unilateral || fn < -eps ? 1 : fn > eps ? 0 : active[i];
+          if (!stampFrozen && pass === 0 && want !== active[i] && !(stampLiftOnly && want)) { active[i] = want; changed = true; }
+          nAct += active[i];
+        }
+        if (nAct === 0 && !stampFrozen && pass === 0) { active.fill(1); nAct = m; changed = true; }
+        sp.nActive = nAct;
+        // after an update: forces of the new set at the same displacement
+        if (!changed) break;
+      }
+      for (let i = 0; i < m; i++) {
+        if (!active[i]) continue;
+        const n3 = st.nodes[i] * 3;
+        for (let d = 0; d < 3; d++) fu[n3 + d] -= f[i * 3 + d];
+      }
+    }
+  }
+  /** qU += (S − S B M⁺ Bᵀ S) pU of the touching nodes */
+  function stampTangent(): void {
+    for (const { st, m, SB, active, Mp } of stamps) {
+      const t = new Float64Array(6);
+      for (let i = 0; i < m; i++) {
+        if (!active[i]) continue;
+        const n3 = st.nodes[i] * 3, o = i * 18;
+        for (let a = 0; a < 6; a++) t[a] += SB[o + a] * pU[n3] + SB[o + 6 + a] * pU[n3 + 1] + SB[o + 12 + a] * pU[n3 + 2];
+      }
+      const s6 = new Float64Array(6);
+      for (let a = 0; a < 6; a++) { let v = 0; for (let c = 0; c < 6; c++) v += Mp[a * 6 + c] * t[c]; s6[a] = v; }
+      const bl = st.blocks;
+      for (let i = 0; i < m; i++) {
+        if (!active[i]) continue;
+        const n3 = st.nodes[i] * 3, o = i * 18, b = i * 6;
+        const p0 = pU[n3], p1 = pU[n3 + 1], p2 = pU[n3 + 2];
+        const sp = [bl[b] * p0 + bl[b + 3] * p1 + bl[b + 5] * p2, bl[b + 3] * p0 + bl[b + 1] * p1 + bl[b + 4] * p2, bl[b + 5] * p0 + bl[b + 4] * p1 + bl[b + 2] * p2];
+        for (let d = 0; d < 3; d++) {
+          let v = sp[d];
+          for (let c = 0; c < 6; c++) v -= SB[o + d * 6 + c] * s6[c];
+          qU[n3 + d] += v;
+        }
+      }
+    }
+  }
+
   /** the Gauss point cache belongs to the current (u, α): false after u or α changed without an evaluation */
   let cacheOk = false;
 
@@ -252,6 +392,7 @@ export function runNonlinear(inp: NLInput): NLResult {
       growSlots();
     }
     applyPenalty(u, fu);
+    stampForces();
     cacheOk = true;
     tick(out ? 'evaluateOut' : 'evaluate', t0);
   }
@@ -263,12 +404,13 @@ export function runNonlinear(inp: NLInput): NLResult {
     qU.fill(0);
     loop(OP_TANGENT);
     applyPenalty(pU, qU);
+    stampTangent();
     for (let i = 0; i < nDof; i++) if (fixed[i]) qU[i] = 0;
     tick('tangent', t0);
   }
 
   // preconditioner: block factorisation of the elastic stiffness (exact condensation of α, one V-cycle)
-  const vcyc = vcyclePreconditioner(inp.levels);
+  const vcyc = vcyclePreconditioner(inp.precondLevels ?? inp.levels);
   /** [zU; zA] ≈ K⁻¹ [cRU; cRA] */
   function precondition(): void {
     let t0 = prof ? performance.now() : 0;
@@ -344,15 +486,23 @@ export function runNonlinear(inp: NLInput): NLResult {
   /** Newton iterations for load factor lam from the current state. */
   function equilibrate(lam: number): { converged: boolean; iterations: number } {
     for (let i = 0; i < nDof; i++) fext[i] = (inp.fG ? inp.fG[i] : 0) + lam * inp.fL[i];
+    lamNow = lam;
     let fr = 0;
     for (let i = 0; i < nDof; i++) if (!fixed[i]) fr += fext[i] * fext[i];
+    // forces through counterparts are not in fext: they count with their total
+    for (const sp of stamps) fr += (lam * Math.hypot(...sp.st.F)) ** 2;
     const fref = Math.max(Math.sqrt(fr), 1e-12);
     let rn = residual();
     let dxRel = Infinity;
     // stall detection: beyond the limit load there is no equilibrium and Newton only wanders; give up when the best
     // residual has not halved over STALL iterations (the step is then cut)
     let bestRn = rn, bestIt = 0, capped = 0;
-    for (let it = 1; it <= MAX_NEWTON; it++) {
+    // contact: Newton runs with a fixed set of touching nodes; once converged, the set is updated from the state and
+    // Newton continues with the new set (at most MAX_CONTACT_ROUNDS times, then the last set is accepted)
+    let rounds = 0, extra = 0;
+    const seen = new Set<string>();
+    stampLiftOnly = false;
+    for (let it = 1; it <= MAX_NEWTON + extra; it++) {
       totalIter++;
       inp.onNewton?.(it, rn / fref);
       if (!Number.isFinite(rn)) return { converged: false, iterations: it };
@@ -360,7 +510,27 @@ export function runNonlinear(inp: NLInput): NLResult {
       else if (it - bestIt > STALL || capped >= 2) return { converged: false, iterations: it };
       // converged: small residual and (after a correction) a small last displacement change; slender parts have
       // large displacement errors at small residuals, so both are checked
-      if (rn / fref < tol && (it > 1 ? dxRel < 1e-3 : rn / fref < 0.1 * tol)) return { converged: true, iterations: it };
+      if (rn / fref < tol && (it > 1 ? dxRel < 1e-3 : rn / fref < 0.1 * tol)) {
+        if (stamps.length && rounds < MAX_CONTACT_ROUNDS) {
+          const before = stamps.map((sp) => sp.active.slice());
+          seen.add(before.map((a) => a.join('')).join('|'));
+          stampFrozen = false;
+          residual();
+          stampFrozen = true;
+          rn = residual();
+          if (stamps.some((sp, k) => sp.active.some((v, i) => v !== before[k][i]))) {
+            if (seen.has(stamps.map((sp) => sp.active.join('')).join('|'))) stampLiftOnly = true;
+            rounds++;
+            extra = it;
+            bestRn = rn;
+            bestIt = it;
+            dxRel = Infinity;
+            continue;
+          }
+        }
+        // (the step size follows the iterations after the last update of the touching nodes)
+        return { converged: true, iterations: it - extra };
+      }
       if (!solveTangent(Math.min(0.05, Math.max(1e-3, 0.1 * (rn / fref))))) return { converged: false, iterations: it };
       // energy line search along x (the residual norm is no merit function for slender parts: there the membrane
       // forces of a good bending step dominate it): look for s with xᵀ r(u + s x) ≈ 0

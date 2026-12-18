@@ -1,5 +1,5 @@
 // End-to-end test of buckling and the non-linear analysis: node e2e/nonlinear.mjs [url] [screenshotDir]
-// Example bracket: wall fixed, 50 N down on the arm; buckling check on, plasticity + large deformation on.
+// Example bracket: wall fixed, 50 N down on the arm (E2E_VIA=plastic: through a plastic counterpart); buckling check on, plasticity + large deformation on.
 import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
@@ -31,8 +31,10 @@ await clickAt([0, 10, 20], [-1, -0.4, 0.3]); // wall -> fixed
 await page.locator('[data-load-tool="face"]').click();
 await clickAt([55, 10, 40], [0.6, -1, 0.7]); // arm top
 await page.getByLabel('Betrag', { exact: true }).nth(0).fill('5');
+// optional: load through a counterpart (contact solved in the non-linear run), e.g. E2E_VIA=plastic
+if (process.env.E2E_VIA) await page.getByLabel('Eingeleitet').nth(0).selectOption(process.env.E2E_VIA);
 const bk = page.getByLabel('Knicken prüfen');
-const res = { bucklingDefault: await bk.isChecked() };
+const res = { via: process.env.E2E_VIA ?? 'direct', bucklingDefault: await bk.isChecked() };
 await page.getByLabel('Plastizität', { exact: false }).check();
 await page.getByLabel('Große Verformungen', { exact: false }).check();
 await page.getByRole('button', { name: 'Berechnen' }).click();

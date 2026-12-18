@@ -13,7 +13,7 @@ import { buildHex8, type Hex8 } from './hex8';
 import { vonMises6 } from './tensor';
 import { allowableStress, compressionRatio, DEFAULT_LAYER_FACTOR, densityToTonPerMm3, flowCurve, G_MM_S2, printable, type Material } from './materials';
 import { runBuckling } from './buckling';
-import { stampForces } from './stamp';
+import { stampBlock, stampForces, stampUnilateral, withSprings, type StampInput } from './stamp';
 import { runNonlinear, type NLMaterial } from './nonlinear';
 import { cylinderFit, meshBBox, meshVolume, subdivideForDisplay, type TriMesh, type Vec3 } from './mesh';
 import { runSubmodel, sampleSubmodel } from './submodel';
@@ -88,6 +88,8 @@ export interface NonlinearOptions {
   length?: number;
   /** false: the first crack is the failure (earlier behaviour); default: go on to the load drop */
   toLoadDrop?: boolean;
+  /** false: loads through a counterpart keep the linear spread (earlier behaviour); default: contact solved with the part */
+  contact?: boolean;
 }
 
 export interface AnalysisPart {
@@ -705,6 +707,8 @@ function analysisImpl(inp: AnalysisInput, progress: ProgressFn, opts: RunOptions
 
   // User loads, one force vector per load case
   const fCases = Array.from({ length: nCases }, () => new Float64Array(nDof));
+  // loads through a counterpart: the non-linear run solves their contact itself (fixed linear spread taken out)
+  const stampDefs: { case: number; inp: StampInput; forces: Map<number, Vec3> }[] = [];
   const caseInfo: CaseInfo[] = Array.from({ length: nCases }, (_, c) => ({
     name: inp.caseNames?.[c] ?? `${c + 1}`, totalKg: 0, forceN: 0, torqueNmm: 0, hasLoad: false, compliance: 0,
   }));
@@ -726,8 +730,11 @@ function analysisImpl(inp: AnalysisInput, progress: ProgressFn, opts: RunOptions
     if (ld.center && (ld.radius ?? 0) < h) caseInfo[c].pointLoad = true;
     // load through a counterpart: the stamp decides how the force spreads over the face
     if (ld.via && (ld.kind ?? 'force') === 'force' && nodalF.size > 1) {
-      const spread = stampSpread(nodalF, ld.via, ld.triangles);
-      if (spread) for (const [gn, fv] of spread) nodalF.set(gn, fv);
+      const sp = stampSpread(nodalF, ld.via, ld.triangles);
+      if (sp) {
+        for (const [gn, fv] of sp.spread) nodalF.set(gn, fv);
+        stampDefs.push({ case: c, inp: sp.inp, forces: sp.spread });
+      }
     }
     for (const [gn, fv] of nodalF) {
       const n = L0.gridToNode[gn];
@@ -746,7 +753,7 @@ function analysisImpl(inp: AnalysisInput, progress: ProgressFn, opts: RunOptions
     if (ld.kind !== 'torque') caseInfo[c].totalKg += Math.max(0, ld.kg);
   }
   /** contact forces of a stamp with the same resultant as the uniform distribution nodalF (null if singular) */
-  function stampSpread(nodalF: Map<number, Vec3>, via: { E: number; nu: number; rigid?: boolean }, tris: number[]): Map<number, Vec3> | null {
+  function stampSpread(nodalF: Map<number, Vec3>, via: { E: number; nu: number; rigid?: boolean }, tris: number[]): { spread: Map<number, Vec3>; inp: StampInput } | null {
     const gns = [...nodalF.keys()];
     const F: Vec3 = [0, 0, 0];
     for (const fv of nodalF.values()) for (let d = 0; d < 3; d++) F[d] += fv[d];
@@ -764,9 +771,10 @@ function analysisImpl(inp: AnalysisInput, progress: ProgressFn, opts: RunOptions
     ]);
     const ref: Vec3 = [0, 0, 0];
     gns.forEach((_, i) => { for (let d = 0; d < 3; d++) ref[d] += (area[i] * x[i][d]) / A; });
-    const out = stampForces(L0, hex.K, E, { nodes: gns.map((gn) => L0.gridToNode[gn]), area, x, k: gns.map(() => c), n: gns.map((gn) => normalize(normals.get(gn) ?? [0, 0, 1])), F, ref }, Math.max(tol, 1e-6));
+    const sin: StampInput = { nodes: gns.map((gn) => L0.gridToNode[gn]), area, x, k: gns.map(() => c), n: gns.map((gn) => normalize(normals.get(gn) ?? [0, 0, 1])), F, ref };
+    const out = stampForces(L0, hex.K, E, sin, Math.max(tol, 1e-6));
     if (!out) return null;
-    return new Map(gns.map((gn, i) => [gn, out[i]]));
+    return { spread: new Map(gns.map((gn, i) => [gn, out[i]])), inp: sin };
   }
 
   // Self weight (mass normalised to the exact mesh volume)
@@ -1161,9 +1169,39 @@ function analysisImpl(inp: AnalysisInput, progress: ProgressFn, opts: RunOptions
     };
     const NL_TOL = 5e-4;
     let nlFrac = 0;
+    // counterparts of this case: contact solved in every Newton iteration instead of the fixed linear spread
+    const nlStampDefs = nl.contact === false ? [] : stampDefs.filter((sd) => sd.case === ci);
+    let fL = fCases[ci], precondLevels: Level[] | undefined;
+    const stamps = nlStampDefs.map(({ inp: si, forces }) => {
+      fL = fL === fCases[ci] ? Float64Array.from(fL) : fL;
+      for (const [gn, fv] of forces) {
+        const n = L0.gridToNode[gn];
+        for (let d = 0; d < 3; d++) fL[n * 3 + d] -= fv[d];
+      }
+      const m = si.nodes.length;
+      const blocks = new Float64Array(m * 6), r = new Float64Array(m * 3), nn = new Float64Array(m * 3);
+      for (let i = 0; i < m; i++) {
+        blocks.set(stampBlock(si, i), i * 6);
+        for (let d = 0; d < 3; d++) { r[i * 3 + d] = si.x[i][d] - si.ref[d]; nn[i * 3 + d] = si.n[i][d]; }
+      }
+      // touching nodes of the linear solution as the start
+      const touching = Uint8Array.from([...forces.values()], (fv) => (fv[0] !== 0 || fv[1] !== 0 || fv[2] !== 0 ? 1 : 0));
+      return { nodes: Int32Array.from(si.nodes), blocks, r, n: nn, F: si.F, unilateral: stampUnilateral(si), touching };
+    });
+    if (stamps.length) {
+      // preconditioner of the part with the contact springs (as if all nodes touched)
+      const extra = new Map<number, Float64Array>();
+      for (const st of stamps) for (let i = 0; i < st.nodes.length; i++) {
+        const cur = extra.get(st.nodes[i]);
+        const b = st.blocks.subarray(i * 6, i * 6 + 6);
+        if (cur) for (let q = 0; q < 6; q++) cur[q] += b[q];
+        else extra.set(st.nodes[i], Float64Array.from(b));
+      }
+      precondLevels = buildHierarchy(withSprings(L0, extra), hex.K, E, opts.pool);
+    }
     const r = runNonlinear({
       levels, hex, nu: material.nu, mats: nlMats, elMat: matInfo?.elMat ?? null, elE: matInfo?.elE ?? null, elGeom,
-      nodeMat: matInfo?.nodeMat, E, fG, fL: fCases[ci], plastic: nl.plastic, geometric: nl.geometric, candidate,
+      nodeMat: matInfo?.nodeMat, E, fG, fL, stamps, precondLevels, plastic: nl.plastic, geometric: nl.geometric, candidate,
       printDir: b, firstFactor: Math.min(first, nl.upTo ?? Infinity), maxFactor: nl.upTo ?? (nl.plastic ? 25 : 10) * lamS, postNodal: post, tol: NL_TOL, prof: opts.prof, pool: opts.pool,
       // review P4b: in fast mode the failure load is bracketed to 5 % (accurate: 2 %), shown as an interval
       bracket: inp.mode === 'fast' ? 0.05 : undefined,

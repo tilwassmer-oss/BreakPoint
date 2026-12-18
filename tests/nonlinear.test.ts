@@ -3,6 +3,7 @@ import { runAnalysis } from '../src/core/analysis';
 import { DEFAULT_LIMITS } from '../src/core/evaluate';
 import { DEFAULT_MATERIALS, flowCurve, type Material } from '../src/core/materials';
 import { evaluateScenario, nonlinearStepData, scaleResult } from '../src/core/whatif';
+import { selectTriangles } from '../src/core/mesh';
 import { beam, boxWithHoleY, facesWithNormal, relErr } from './helpers';
 
 const S235 = DEFAULT_MATERIALS.find((m) => m.id === 's235')!;
@@ -111,6 +112,33 @@ describe('non-linear analysis', () => {
     expect(nl.failFactor! * 100 * G).toBeLessThan(flowCurve(pla).ultimate * 24);
     // the curve only holds equilibria: increasing load
     for (let i = 1; i < nl.curve.length; i++) expect(nl.curve[i].factor).toBeGreaterThan(nl.curve[i - 1].factor);
+  }, 300000);
+
+  it('load through a counterpart: contact solved in the run matches the linear spread in the elastic range', () => {
+    const m = beam(24, 4, 4);
+    const pla = DEFAULT_MATERIALS.find((x) => x.id === 'pla')!;
+    const top = selectTriangles(m, (x, _y, z, n) => n[2] > 0.9 && z > 3.9 && x > 14);
+    const tipDisp = (via: { E: number; nu: number }, dz: number, contact: boolean) => {
+      const nl = runAnalysis({
+        mesh: m, material: pla, voxelSize: 1, selfWeight: false,
+        fixed: facesWithNormal(m, 0, -1), loads: [{ triangles: top, kg: 0.5, dir: [0, 0, dz], via }],
+        nonlinear: { plastic: true, geometric: false, contact, upTo: 2 },
+      }).data.nonlinear!;
+      // load factor 2 reached in the elastic range
+      expect(nl.failFactor).toBeNull();
+      expect(nl.curve.at(-1)!.factor).toBeCloseTo(2, 9);
+      const u = nl.steps.at(-1)!.nodes.u;
+      let mx = 0;
+      for (let i = 2; i < u.length; i += 3) mx = Math.max(mx, Math.abs(u[i]));
+      return mx;
+    };
+    const plastic = { E: 2500, nu: 0.35 }, steel = { E: 210000, nu: 0.3 };
+    // pulling counterpart: stays attached, the same linear problem
+    expect(relErr(tipDisp(steel, 1, true), tipDisp(steel, 1, false))).toBeLessThan(1e-3);
+    // pressing soft counterpart: every node touches, the same as the linear spread
+    expect(relErr(tipDisp(plastic, -1, true), tipDisp(plastic, -1, false))).toBeLessThan(1e-2);
+    // pressing stiff counterpart: nodes lift off; the touching set is solved again in the run (close to the linear one)
+    expect(relErr(tipDisp(steel, -1, true), tipDisp(steel, -1, false))).toBeLessThan(0.1);
   }, 300000);
 
   describe('evaluation', () => {
