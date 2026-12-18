@@ -42,7 +42,13 @@ await page.getByRole('button', { name: 'Berechnen' }).click();
 await page.locator('.long-run').waitFor({ timeout: 3000 }).catch(() => {});
 res.longRunAsked = await page.locator('.long-run').count() === 1;
 if (res.longRunAsked) await page.locator('[data-long-anyway]').click();
-await page.locator('.result-panel').waitFor({ timeout: 900000 });
+// progress log (E2E_PROGRESS=1): the text of the progress display every 30 s
+const progressTimer = process.env.E2E_PROGRESS ? setInterval(async () => {
+  const txt = await page.locator('.progress, .long-run, [role=progressbar]').allInnerTexts().catch(() => []);
+  console.log(new Date().toISOString().slice(11, 19), txt.join(' | ').replace(/\n+/g, ' '));
+}, 30000) : null;
+await page.locator('.result-panel').waitFor({ timeout: Number(process.env.E2E_TIMEOUT ?? 900000) });
+if (progressTimer) clearInterval(progressTimer);
 await page.waitForTimeout(400);
 await page.locator('section.bk .fold-btn').click();
 await page.locator('section.nl .fold-btn').click();

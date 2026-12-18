@@ -462,6 +462,8 @@ Ebenfalls für später notiert (Wunsch, noch nicht geplant):
   | derselbe, Stahl-Gegenstück, elastisch | – | 5,5 % (andere Auflage: Knoten heben ab) | 1,2 / 3,0 s |
   | derselbe, Stahl-Gegenstück, Bruchlast | 14,29 | Anriss 14,20, Bruch 14,29 | 8 / 31 s |
   | derselbe, starres Gegenstück, Bruchlast | 11,88 (Kantenspitze) | Anriss 14,19 (Druck lagert um) | 7 / 44 s |
+  | Wandwinkel (Beispiel), 5 kg, Kunststoff-Gegenstück, Node | 49,0 kg ohne Gegenstück | Bruch 50,4 kg | 102 / 257 s |
+  | derselbe im Browser (e2e) | 47,5 kg ohne Gegenstück | Bruch 48,7 kg | 8,5 / ~18 min (parallel belastet) |
   | Kran ES101, Schnell, Kunststoff-Gegenstück | Kollaps 29,0 kg (Anriss 28,8) | Bruch 29,9 kg an der Armwurzel | 366 / 572 s |
   | Kran ES101, Genau, Kunststoff-Gegenstück | 25,0 kg am Ringrand | ES101_ACC | ES101_ACC_T |
 
