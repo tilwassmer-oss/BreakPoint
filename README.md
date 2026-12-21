@@ -430,8 +430,9 @@ Ebenfalls für später notiert (Wunsch, noch nicht geplant):
      25,7 kg (Anriss 22,2 kg an der Stahlkante); Genau mit Kunststoff-Gegenstück 25,0 kg, wieder am Ringrand. Die
      Lasteinleitung bewegt das Ergebnis also deutlich, aber eine feste Druckverteilung reicht nicht: am Ringrand
      muss sich der Kontaktdruck mit dem Fließen umlagern können (echter Kontakt in der nichtlinearen Rechnung).
-  4. Mit dem Kran kalibrieren und an einem zweiten, anderen Teil gegenprüfen (auch Biegefestigkeit statt
-     Zugfestigkeit und Bruchdehnung als Messlängen-Mittelwert berücksichtigen).
+  4. ~~Material kalibrieren~~ **umgesetzt** mit den Prüfkörpern aus dem Bambu-Datenblatt (PLA Basic, TDS V3.0) als
+     zweitem Teil: „PLA zäh (Bambu Basic)“ hat jetzt die Datenblattwerte (Messwerte siehe unten). Der Kran bleibt
+     dabei offen.
 
   Messwerte zu 1 und 2 (PLA, erster Anriss bzw. Bruchlast):
 
@@ -475,6 +476,29 @@ Ebenfalls für später notiert (Wunsch, noch nicht geplant):
   (Knoten können wenig ziehen oder eindringen). Kein Reibungsmodell (tangential pauschal 5 %). Kontakt kostet bei
   weichen Gegenstücken etwa 1,5–2,5×, bei Stahl/starr 4–6× Rechenzeit. Die Genau-Rechnung am Kran ist damit
   über 2 h lang; dort ist die Rechenzeit der Flaschenhals.
+
+  Messwerte zu 4 (Prüfkörper des Bambu-Datenblatts nachgerechnet, nichtlinear, voll gefüllt, flach gedruckt):
+
+  | Fall | gemessen (Datenblatt) | PLA (E 3500, 50 MPa) | Datenblattwerte (E 2580, 35 MPa, 12,2 %) |
+  |---|---|---|---|
+  | Zugstab ISO 527, Messbereich 10 × 4 | 35 ± 4 MPa | 49,7 MPa | 35 MPa (Rm · A, trivial) |
+  | Biegestab ISO 178, 80 × 10 × 4, Stützweite 64, h 0,5 | 76 ± 5 MPa = 12,9 kg | 16,9 kg = 99 MPa | 12,9 kg = 76,0 MPa, Bruch Mitte unten |
+  | derselbe, h 1, ohne geometrische Nichtlinearität (Test) | | | 12,4 kg = 73,1 MPa (39 s) |
+  | Durchbiegung elastisch, Stabende, mm/kg | Balkentheorie | 0,390 (Theorie 0,395) | 0,530 (Theorie 0,535) |
+  | Kran ES101, Schnell, Kunststoff-Gegenstück | > 30 kg | 29,9 kg | 22,7 kg (Armwurzel) |
+
+  Ergebnis: Mit den Datenblattwerten trifft die Rechnung den Biegeversuch genau. Das Verhältnis Biege- zu
+  Zugfestigkeit (76 / 35 = 2,2) entsteht aus Fließgelenk, höherer Druckfestigkeit und Bruchdehnung, ohne eigenen
+  Biegefaktor. Das bisherige PLA (50 MPa) ist für Bambu PLA Basic im Zug 43 % und in Biegung 31 % zu stark. Der Kran
+  passte damit nur, weil das zu starke Material einen anderen Fehler beim Kran ausgeglichen hat; mit den
+  Datenblattwerten liegt er bei 22,7 kg, also 25 % unter dem Versuch (auf der sicheren Seite).
+
+  Abweichungen vom Plan: Kalibriert wurde nicht am Kran, sondern am Datenblatt, weil der Kran sich mit dem
+  Biegeversuch nicht vereinbaren lässt. Die Ursache am Kran (Lagerung, Lasteinleitung, Druckeinstellungen,
+  Druckrichtung, oder der Versuch hat nur gehalten und ist nicht gebrochen) ist noch offen. Die Prüfkörper des
+  Datenblatts waren getempert (55 °C, 8 h); ungetemperte Teile können abweichen. Das allgemeine „PLA“ bleibt
+  unverändert. Bei der Biegung im Modell wird die Stabmitte gehalten und die Auflagerkräfte kommen über
+  Stahl-Gegenstücke; feste Linienauflager klemmen den Stab (3,4× zu steif, Bruch am Auflager).
 
 ## Lizenzen
 three.js (MIT), Preact (MIT), occt-import-js (LGPL-2.1, OpenCascade) – siehe `node_modules/*/LICENSE`.

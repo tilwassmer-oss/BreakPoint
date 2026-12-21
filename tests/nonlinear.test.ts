@@ -4,7 +4,8 @@ import { DEFAULT_LIMITS } from '../src/core/evaluate';
 import { DEFAULT_MATERIALS, flowCurve, type Material } from '../src/core/materials';
 import { evaluateScenario, nonlinearStepData, scaleResult } from '../src/core/whatif';
 import { selectTriangles } from '../src/core/mesh';
-import { beam, boxWithHoleY, facesWithNormal, relErr } from './helpers';
+import { beam, boxWithHoleY, facesWithNormal, gridBox, relErr } from './helpers';
+import { BED_PRESETS } from '../src/core/supports';
 
 const S235 = DEFAULT_MATERIALS.find((m) => m.id === 's235')!;
 const G = 9.81;
@@ -187,4 +188,27 @@ describe('non-linear analysis', () => {
       expect(ev.maxStress).toBeGreaterThan(235);
     });
   });
+
+  it('Bambu PLA Basic: ISO 178 bending test of the data sheet (76 ± 5 MPa) is reproduced', () => {
+    // bar 80 x 10 x 4 printed flat, span 64 mm. Midspan held (slope zero by symmetry), the support reactions enter
+    // through steel counterparts (unilateral, hinged): line supports would clamp the bar
+    const pla = DEFAULT_MATERIALS.find((m) => m.id === 'pla-tough')!;
+    const m = gridBox(80, 10, 4, 0.25);
+    const strip = (x0: number, top: boolean) =>
+      selectTriangles(m, (x, _y, z, n) => (top ? n[2] > 0.99 && z > 3.99 : n[2] < -0.99 && z < 0.01) && Math.abs(x - x0) <= 0.1);
+    const r = runAnalysis({
+      mesh: m, material: pla, voxelSize: 1, selfWeight: false, refine: false, buckling: false,
+      supports: [{ type: 'fixed', triangles: strip(40, true) }],
+      loads: [8, 72].map((x) => ({ triangles: strip(x, false), kg: 5, dir: [0, 0, 1] as [number, number, number], via: BED_PRESETS.steel })),
+      nonlinear: { plastic: true, geometric: false },
+    });
+    const nl = r.data.nonlinear!;
+    // apparent flexural strength 3 F L / (2 b h²)
+    const sigmaF = (nl.failFactor! * 10 * G * 3 * 64) / (2 * 10 * 16);
+    expect(sigmaF).toBeGreaterThan(71);
+    expect(sigmaF).toBeLessThan(81);
+    // breaks at midspan on the tension side
+    expect(Math.abs(nl.failPoint![0] - 40)).toBeLessThan(4);
+    expect(nl.failPoint![2]).toBeLessThan(1);
+  }, 240000);
 });
