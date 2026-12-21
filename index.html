@@ -1,9 +1,20 @@
 <!doctype html>
-<html lang="de">
+<html lang="en">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>BreakPoint – Festigkeits-Check für 3D-Druckteile</title>
+    <title>BreakPoint – strength check for 3D-printed parts</title>
+    <meta name="description" content="Free strength check (FEM) for 3D-printed parts, right in the browser: load an STL or STEP file, set supports and load, see whether it holds and where it breaks. Nothing is uploaded." />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="BreakPoint" />
+    <meta property="og:title" content="BreakPoint – will my 3D print hold?" />
+    <meta property="og:description" content="Free strength check (FEM) for 3D-printed parts, right in the browser. Load a part, set supports and load, see where it breaks. Nothing is uploaded." />
+    <meta property="og:url" content="https://tilwassmer-oss.github.io/BreakPoint/" />
+    <meta property="og:image" content="https://tilwassmer-oss.github.io/BreakPoint/og.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="theme-color" content="#0d9488" />
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230d9488'/%3E%3Cpath d='M5 23 13 15 17 19 27 9' fill='none' stroke='white' stroke-width='3.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3Ccircle cx='17' cy='19' r='3.6' fill='%23fb7185'/%3E%3C/svg%3E" />
     <script>
       // Cross-origin isolation for the multi-threaded solver: where the server does not send COOP/COEP (GitHub Pages),

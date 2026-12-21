@@ -1,4 +1,41 @@
-# BreakPoint – Festigkeits-Check für 3D-Druckteile
+# BreakPoint – will my 3D print hold?
+
+**Try it: https://tilwassmer-oss.github.io/BreakPoint/** (runs in your browser, nothing to install, nothing is uploaded)
+
+![BreakPoint result view: an L-bracket coloured by stress, with the weak point marked](docs/screenshot.png)
+
+BreakPoint is a free strength check for 3D-printed parts, made for makers without FEM experience. Load a part,
+say where it is held and where the load goes, and BreakPoint tells you whether it holds, roughly at what load it
+breaks, and where.
+
+- **Import:** STL, STEP, OBJ, 3MF. A step-by-step guide walks you through material, supports and load.
+- **Strength check:** linear finite-element analysis on a voxel mesh; optionally non-linear (plastic flow, large
+  deflection, cracking up to the load drop), buckling, compliant supports, loads through a counterpart.
+- **3D printing:** print direction and layer adhesion, walls and infill (experimental), common filaments and metals.
+- **Topology optimisation / generative design:** let a lighter shape be computed from your part or from scratch,
+  export as STL/3MF.
+- **Private:** everything is computed locally in your browser (multi-threaded where the browser allows it).
+
+**Please read the limits.** The result is an estimate, not a guarantee. Do not rely on it for anything whose failure
+could hurt someone.
+- The mesh is made of small cubes; thin walls and small details are resolved coarsely.
+- Without a print direction the material is treated as equally strong in all directions. Real prints are weaker
+  across the layers, and print quality varies a lot.
+- Material values are typical data-sheet values. As a check, the non-linear analysis reproduces the bending test
+  of the Bambu Lab PLA Basic data sheet (76 MPa computed vs. 76 ± 5 MPa measured). On a real bracket test it was
+  about 25 % on the safe side. More real test results are very welcome.
+- Topology optimisation knows no manufacturing rules beyond an optional overhang filter.
+
+**Feedback and bugs:** please open an issue at https://github.com/tilwassmer-oss/BreakPoint/issues. A test result
+from a real part (geometry, print settings, how it was loaded, where and at what load it broke) helps most.
+
+Developed with heavy use of AI coding tools. The detailed documentation below is in German.
+
+---
+
+# Ausführliche Dokumentation (Deutsch)
+
+BreakPoint – Festigkeits-Check für 3D-Druckteile.
 
 Web-App, mit der Maker ohne FEM-Kenntnisse prüfen können, ob ein 3D-Druckteil eine Last aushält
 und wo es zuerst versagt. Läuft komplett im Browser – keine Installation, kein Server, keine Uploads.

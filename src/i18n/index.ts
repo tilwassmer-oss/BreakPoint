@@ -8,6 +8,14 @@ export const dictionaries: Record<Lang, Record<Key, string>> = { de, en };
 
 let lang: Lang = detect();
 const listeners = new Set<() => void>();
+applyDocument();
+
+/** page language and tab title follow the UI language (index.html carries the English defaults for link previews) */
+function applyDocument(): void {
+  if (typeof document === 'undefined') return;
+  document.documentElement.lang = lang;
+  document.title = dictionaries[lang]['doc.title'];
+}
 
 function detect(): Lang {
   try {
@@ -30,7 +38,7 @@ export function setLang(l: Lang): void {
   } catch {
     /* ignore */
   }
-  document.documentElement.lang = l;
+  applyDocument();
   listeners.forEach((f) => f());
 }
 

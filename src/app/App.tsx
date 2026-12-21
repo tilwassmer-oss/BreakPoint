@@ -3035,7 +3035,7 @@ export function App() {
           <button class="theme-btn" onClick={() => setDark(!dark)} title={dark ? t('theme.light') : t('theme.dark')} aria-label={dark ? t('theme.light') : t('theme.dark')}>
             <Icon name={dark ? 'sun' : 'moon'} size={18} />
           </button>
-          <button class="lang" onClick={() => setLang(lang === 'de' ? 'en' : 'de')}>{t('lang.switch')}</button>
+          <button class="lang" onClick={() => setLang(lang === 'de' ? 'en' : 'de')} aria-label={t('lang.switch')}><span class="long">{t('lang.switch')}</span><span class="short">{lang === 'de' ? 'EN' : 'DE'}</span></button>
         </div>
       </header>
       {!app && (
@@ -3144,7 +3144,7 @@ export function App() {
           )}
         </div>
       </main>
-      <footer>{t('footer')}</footer>
+      <footer>{t('footer')} · <a href="https://github.com/tilwassmer-oss/BreakPoint" target="_blank" rel="noopener">{t('footer.source')}</a></footer>
 
       {showTable && (
         <MaterialTable

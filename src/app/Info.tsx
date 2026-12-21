@@ -71,7 +71,7 @@ export function Info(props: { text: string; label?: ComponentChildren; class?: s
         aria-expanded={open}
         onClick={(e) => { e.stopPropagation(); setOpen(!open); }}
       >
-        {props.label}
+        {props.label && <span class="info-label">{props.label}</span>}
         <span class={props.label ? 'info-i' : 'info-glyph'} aria-hidden="true">{INFO_GLYPH}</span>
       </button>
       {open && createPortal(
