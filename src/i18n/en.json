@@ -355,7 +355,7 @@
   "mat.pla": "PLA",
   "mat.pla.desc": "Easy to print and stiff. Softens from about 55 °C.",
   "mat.pla-tough": "PLA tough (Bambu Basic)",
-  "mat.pla-tough.desc": "Values from the Bambu data sheet (E 2580 MPa, 35 MPa tensile strength, 12.2 % elongation at break), checked against the data sheet's bending test. Rather optimistic across layers.",
+  "mat.pla-tough.desc": "Values from the Bambu data sheet, checked against its bending test. Rather optimistic across layers.",
   "mat.petg": "PETG",
   "mat.petg.desc": "Tough and a little flexible, does not break easily. Good outdoors.",
   "mat.abs": "ABS",
