@@ -1,9 +1,9 @@
 # Topology optimisation (v2): method, formulas and parameters
 
-Developer documentation for the shape optimisation in BreakPoint (program "Topologieoptimierung"). The code is in
+Developer documentation for the shape optimisation in BreakPoint (Topology optimisation tool). The code is in
 `src/core/topo/` (`optimize.ts` loop, pipeline, MMA, stresses, set-up, geometry, 3MF), the worker
 `src/worker/analysis.worker.ts` and the UI `src/app/App.tsx`, `TopoResultPanel.tsx` and `TopoSetupPanel.tsx`.
-The program "Generatives Design" builds on this core (many runs, gallery): `docs/generative-design.md`.
+The Generative design tool builds on this core (many runs, gallery): `docs/generative-design.md`.
 Both programs use the same core; nothing of the physics is duplicated.
 
 Out of scope in v2: manufacturing constraints other than the optional overhang filter (§3a; no wall thickness,
@@ -16,7 +16,7 @@ analysis, which does include the print direction, layer adhesion and (optionally
 - Element tags (`Uint8Array`, `topo/pipeline.ts`): `0` outside, `1` design, `2` keep (solid), `3` keep free (void).
   Only tag 1 is optimised. Tags 2 and 3 are set to 1 and 0 after the projection, and their sensitivities are
   dropped. Tag 3 wins over tag 2.
-- Design space (`topo/setup.ts`): the part (default; the only choice of the program "Topologieoptimierung", which
+- Design space (`topo/setup.ts`): the part (default; the only choice of the Topology optimisation tool, which
   only removes material), or – in the generative design – a box (bounding box plus an offset, or explicit bounds),
   or an imported body. A generative design from nothing has only connectors as its "part"
   (`docs/generative-design.md` §2a).
@@ -76,7 +76,7 @@ x̂ = [tanh(βη) + tanh(β(x̃ − η))] / [tanh(βη) + tanh(β(1 − η))],  
 
 ### 3a. Overhang filter (`OverhangFilter` in `topo/pipeline.ts`, Langelaar 2016)
 
-Optional AM filter, switched on in the set-up ("Überhänge begrenzen", direction ±X/±Y/±Z; default the print
+Optional AM filter, switched on in the set-up ("Printable without supports (overhangs ≤ 45°)", direction ±X/±Y/±Z; default the print
 direction of the check). It goes after the projection and before the tags, so keep zones stay solid even where
 they overhang.
 
@@ -108,7 +108,7 @@ P = 40, ξ₀ = 0.5, ε = 10⁻⁴
   start the optimiser in different basins.
 - `field {field, betaStart}`: the densities of another run, trilinearly resampled in world coordinates
   (also between different grids, outside = 0). With `betaStart` the projection starts at that β instead of 1, so
-  a sharp shape is not blurred again ("Von hier weiter", coarse → fine).
+  a sharp shape is not blurred again ("Continue from here", coarse → fine).
 - The start is symmetrised if the set-up has mirror planes, and echoed in the result (`start`) without the field
   itself.
 
@@ -144,8 +144,8 @@ MMA after Svanberg (1987), in `topo/mma.ts` with `Float64Array`. The subproblem 
 
 | Mode | UI | Objective | Constraint |
 |---|---|---|---|
-| A | „Möglichst steif“ | `min Σ_k w_k · c_k / c_k⁰` | `V(ρ̄) / V_design ≤ V_f` |
-| B | „Möglichst leicht“ | `min V(ρ̄) / V_design` | `c_n · PN(g) ≤ 1 / SF_target` |
+| A | "As stiff as possible" | `min Σ_k w_k · c_k / c_k⁰` | `V(ρ̄) / V_design ≤ V_f` |
+| B | "As light as possible" | `min V(ρ̄) / V_design` | `c_n · PN(g) ≤ 1 / SF_target` |
 
 `c_k = f_kᵀ u_k` per load case. Normalising by `c_k⁰` makes load cases of different size count equally. The
 weights `w_k` default to 1.
@@ -213,7 +213,7 @@ The multigrid-preconditioned CG of the analysis (`core/fem.ts`):
 **Stop.** The run stops when β has reached its maximum, `max|Δx| < 0.01` and the constraint is met, each for
 5 iterations in a row. Mode A also stops when, at the maximum β and with the volume met, the compliance has changed
 by less than 0.1 % for 10 iterations (single grey elements can keep flipping although the shape is done). At most
-300 iterations ("Genau") or 150 ("Schnell").
+300 iterations ("Accurate") or 150 ("Fast").
 
 **Mode B result.** The result is the lightest iterate at the maximum β (from the 3rd iteration after the last
 β step) that held the stress limit, unless the run converged on a design that holds it and is not heavier.
@@ -248,7 +248,7 @@ averaged over mirror pairs. It is always offered; a hint appears when the suppor
    - STL as before.
    - 3MF with an own writer: `3D/3dmodel.model`, `[Content_Types].xml`, `_rels/.rels`, ZIP with CRC-32, deflated
      with `CompressionStream('deflate-raw')` where available, otherwise stored.
-5. **Check.** "Form nachrechnen" and the automatic check use this mesh, at half the voxel size of the optimisation.
+5. **Check.** "Check this shape" and the automatic check use this mesh, at half the voxel size of the optimisation.
    Supports and loads are carried over (`transferDesign`).
 
 ## 8. Check and honesty
@@ -285,7 +285,7 @@ SF_target,new = SF_target² / SF_checked
 - Members are about 3 voxels thick.
 - The smoothed surface replaces the voxels.
 
-## 9. Variant study (`gen/variants.ts`, `GenGallery.tsx`, `GenSetup.tsx`; program "Generatives Design")
+## 9. Variant study (`gen/variants.ts`, `GenGallery.tsx`, `GenSetup.tsx`; Generative design tool)
 
 **Parameters.** Variants are the product of three lists, capped at 12 (loop order material → r_min → value):
 
@@ -355,12 +355,12 @@ voxelisation, iso surface, Boolean and the automatic check.
 
 | Case | Voxels | Time |
 |---|---|---|
-| Mode A, "Schnell" (150 iterations) | about 25 000 | about 6.5 min, check included (before the solver changes) |
-| Mode A, "Schnell", after the solver changes (`e2e/topo.mjs`) | 35 496 | 254 s for the shape (was 436 s), 140 iterations, converged |
-| Mode B, "Schnell" | about 35 000 | about 11 min, check included |
-| Study, 2 variants (25 / 35 %), mode A, "Schnell", resolution slider at 0.1 | – | about 9.5 min for both, checks included |
+| Mode A, "Fast" (150 iterations) | about 25 000 | about 6.5 min, check included (before the solver changes) |
+| Mode A, "Fast", after the solver changes (`e2e/topo.mjs`) | 35 496 | 254 s for the shape (was 436 s), 140 iterations, converged |
+| Mode B, "Fast" | about 35 000 | about 11 min, check included |
+| Study, 2 variants (25 / 35 %), mode A, "Fast", resolution slider at 0.1 | – | about 9.5 min for both, checks included |
 
-**Rough rule.** The time grows about linearly with the number of voxels (multigrid). "Genau" doubles the
+**Rough rule.** The time grows about linearly with the number of voxels (multigrid). "Accurate" doubles the
 iterations. A study takes the sum of its variants.
 
 ## 12. Tests
@@ -373,7 +373,7 @@ iterations. A study takes the sum of its variants.
 | `tests/topostress.test.ts` | Raghava/p-norm sensitivities (finite differences); L-bracket in mode B, where the re-entrant corner is rounded and the SF is close to target. |
 | `tests/topogeometry.test.ts` | Iso surface closed and oriented; volume; Taubin pinning; exact keep holes and avoid cuts; 3MF ZIP/CRC. |
 | `tests/genvariants.test.ts`, `tests/project.test.ts` | Variant list and cap, Pareto front, quantisation, project v4 round trip, migration of v3 files. |
-| `tests/genstart.test.ts` | Start fields, overlap gradient (finite differences through the chain), similarity penalty and "Von hier weiter" on a beam, IoU groups, sampling. |
+| `tests/genstart.test.ts` | Start fields, overlap gradient (finite differences through the chain), similarity penalty and "Continue from here" on a beam, IoU groups, sampling. |
 | `tests/topooverhang.test.ts` | Overhang filter: forward, finite differences for 3 directions and through the chain, cantilever (overhang share 15.6 % → 0 %). |
 
 End-to-end scripts (`e2e/*.mjs`, run against `vite preview`):
@@ -381,9 +381,9 @@ End-to-end scripts (`e2e/*.mjs`, run against `vite preview`):
 - `topo.mjs` (mode A, 3MF, check and bridge back)
 - `topolight.mjs` (mode B, check, stricter target)
 - `toposetup.mjs` (set-up, project)
-- `gen.mjs` (generative design: variant study, gallery, project round trip; a study file opens in "Generatives Design")
+- `gen.mjs` (generative design: variant study, gallery, project round trip; a study file opens in "Generative design")
 - `apps.mjs` (three programs: start screen, steps, colours, bridges, `?app=gd` alias)
-- `genexplore.mjs` (diversity, coarse-then-fine, groups, filters, compare, "Von hier weiter", overhang, project v4)
+- `genexplore.mjs` (diversity, coarse-then-fine, groups, filters, compare, "Continue from here", overhang, project v4)
 
 ## Sources
 

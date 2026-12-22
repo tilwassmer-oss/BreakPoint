@@ -1,6 +1,6 @@
-# Generative design: proposals, gallery and plan
+# Generative design: proposals, gallery and decisions
 
-Developer documentation for the program "Generatives Design" in BreakPoint. It does not have physics of its own:
+Developer documentation for the Generative design tool in BreakPoint. It does not have physics of its own:
 every proposal is one run of the topology optimisation (`src/core/topo/`, method in
 `docs/topology-optimization.md`), checked afterwards by the normal analysis. This layer only decides which runs
 are made and how they are compared.
@@ -15,15 +15,15 @@ are made and how they are compared.
 
 | Program | Colours (Essential / Advanced) | Steps |
 |---|---|---|
-| Festigkeit prüfen | teal `#0d9488` / blue `#2563eb` | Model · Material · Supports · Loads · Compute |
-| Topologieoptimierung | gold `#a16207` (text/buttons; `#ca8a04` on cards) / rust `#c2410c` | Model · … · Zones · Goal & compute → one shape |
-| Generatives Design | pink `#db2777` / lilac `#9333ea` | Connectors (from nothing by default; or a whole part) · Supports · Loads · Design space & clearance · Goal & material · Proposals & compute → gallery (§2c) |
+| Strength check | teal `#0d9488` / blue `#2563eb` | Model · Material · Supports · Loads · Compute |
+| Topology optimisation | gold `#a16207` (text/buttons; `#ca8a04` on cards) / rust `#c2410c` | Model · … · Zones · Goal & compute → one shape |
+| Generative design | pink `#db2777` / lilac `#9333ea` | Connectors (from nothing by default; or a whole part) · Supports · Loads · Design space & clearance · Goal & material · Proposals & compute → gallery (§2c) |
 
 **Which program adds material.** The topology optimisation only removes material: its design space is the
 imported part, nothing else (the space choice is not shown there, and `topoJob` forces `space: part` even if a
 set-up from the generative design is still loaded). The generative design creates material: from nothing (§2a) or in
 a design space around a part (a box with a margin or own bounds, or an imported body). A project whose set-up has a
-larger design space, or that holds connectors, opens in "Generatives Design".
+larger design space, or that holds connectors, opens in "Generative design".
 
 - The part, supports, loads and the design set-up are shared; switching programs keeps them.
 - The address selects a program: `?app=check`, `?app=topo`, `?app=gen`. The older `?app=gd` opens the topology
@@ -31,11 +31,11 @@ larger design space, or that holds connectors, opens in "Generatives Design".
 - Bridges:
   - check → topology optimisation or generative design (edit screen and result);
   - topology optimisation → generative design;
-  - "Form nachrechnen" (both design programs) → check; from there "Zurück zur Topologieoptimierung" or
-    "Zurück zum Generativen Design" goes back to the program the shape came from, with its result.
+  - "Check this shape" (both design programs) → check; from there "Back to topology optimisation" or
+    "Back to generative design" goes back to the program the shape came from, with its result.
 - The topology run and the open proposal are kept apart (`design` and `genRun` in `App.tsx`), so opening a
   proposal does not replace the last single optimisation.
-- A project file that contains a study opens in "Generatives Design".
+- A project file that contains a study opens in "Generative design".
 
 ## 2. Proposals
 
@@ -58,7 +58,7 @@ numbers.
 
 ## 2a. Design from nothing (connectors)
 
-The generative design does not need a starting part. Step 1 offers "Neu von Null beginnen": the user places only the
+The generative design does not need a starting part. Step 1 offers "Start from nothing": the user places only the
 **connections** – where the new part meets its surroundings – and then sets supports, loads and keep-out zones as
 usual. The shape between them is created by the optimisation.
 
@@ -80,7 +80,7 @@ editable connectors.
 | Setting | Value | Effect |
 |---|---|---|
 | Design space | box around the connectors + 15 mm, or own bounds (min / max per axis), or an imported body | where material may grow |
-| `keep.part` | on (shown as "Die Anschlüsse bleiben vollständig erhalten") | every element inside a connector is solid |
+| `keep.part` | on (shown as "The connections are kept completely") | every element inside a connector is solid |
 | `avoid.clear` | 10 mm ("Vor Halterungen und Lasten frei halten") | free space in front of support and load faces |
 
 **Free space in front of supports and loads** (`computeTags`, `setup.ts`). From points on every support and load
@@ -120,7 +120,7 @@ A second, related bug: in mode B the optimiser turns design cells without a stre
 cells internally and returned these tags. The final mesh then treated them as connector cells: subtracted as boxes and
 never added back. The result now returns the tags as given; the band is ordinary design material with ρ = 1.
 
-Measured (`tests/_exp/conngap.test.ts`, local; three eyes Ø16/Ø8 × 10 mm as in §2b, box offset 15, free space 10 mm,
+Measured (local experiment, not committed; three eyes Ø16/Ø8 × 10 mm as in §2b, box offset 15, free space 10 mm,
 5 kg; slots = rays out of an eye that meet the design 1.5 cells out but not 0.25 cells out; inward = share of the area
 within 1.5 cells of an eye's mantle facing the eye, i.e. the inner faces of slivers and slots):
 
@@ -148,7 +148,7 @@ load bore in both builds ((57, −3.5, −2) vs (56.6, −2.5, −2.4)): the low
 bore, not from the joints. A fuller joint (all 26 neighbours instead of the 6 faces) changed nothing (SF 7.37).
 
 **Result figures.** With a design space larger than the part, share and stiffness refer to the completely filled
-design space ("Mit 25 % des Bauraums erreicht die Form etwa 46 % der Steifigkeit des voll gefüllten Bauraums"; mass
+design space ("With 25 % of the design space the shape reaches about 46 % of the stiffness of the completely filled design space"; mass
 "Bauraum voll → Form").
 
 **Measured** (`tests/genscratch.test.ts`, bracket of three eyes Ø16/Ø8 × 10 mm, pins in two, 10 kg bearing load in
@@ -255,16 +255,16 @@ The generative design now follows the steps the user asked for:
 
 | Step | What the user does | Implementation |
 |---|---|---|
-| 0 | Nothing: a new design from nothing is the default | Entering the program without a model opens the connector editor at once (`applyConnectors([])`); "Stattdessen ein ganzes vorhandenes Teil als Bauraum verwenden" is the other path, and "Neu von Null beginnen" leads back. |
-| 1 Anschlüsse | Create primitives (bolt eye, mounting pad) or import a file and pick its objects | A file with several objects (STEP bodies or STL shells) opens a pick list with a preview in the 3D view (green = taken over, red = deleted; a click toggles). Each picked object becomes its own connector, the others are dropped. At least one connector is needed for every later step. |
-| 2 Halterung | Supports on the connector faces | Selection mode "Fläche wählen" (was "Klick"), brush, lasso. |
-| 3 Last | Loads | Tools Fläche · Kreis · Punkt · Pinsel (lasso in Advanced). The circle is now in Essential too. |
-| 4 Bauraum & Freiraum | Design space and keep-free space | Box (auto + offset or own bounds); an own body as design space or keep-free body only in Advanced; keep-free boxes and cylinders in both. |
-| 5 Ziel & Material | "Stärke vorgeben" or "Masse vorgeben", then the material | Strength: safety factor (mode B, least material that reaches it). Mass: a budget in g (mode A, stiffest shape with that mass). |
-| 6 Vorschläge & Berechnen | Number of proposals, run | Essential: 3–6 proposals with the same goal, from different random starts, pushed apart by the similarity penalty (`ESSENTIAL_DIV`). Advanced: thickness, materials, shape variety. |
+| 0 | Nothing: a new design from nothing is the default | Entering the program without a model opens the connector editor at once (`applyConnectors([])`); "Use a whole existing part as the design space instead" is the other path, and "Start from nothing" leads back. |
+| 1 Connections | Create primitives (bolt eye, mounting pad) or import a file and pick its objects | A file with several objects (STEP bodies or STL shells) opens a pick list with a preview in the 3D view (green = taken over, red = deleted; a click toggles). Each picked object becomes its own connector, the others are dropped. At least one connector is needed for every later step. |
+| 2 Supports | Supports on the connector faces | Selection mode "Pick face" (formerly "Click"), brush, lasso. |
+| 3 Loads | Loads | Tools Face · Circle · Point · Brush (lasso in Advanced). The circle is now in Essential too. |
+| 4 Design space & clearance | Design space and keep-free space | Box (auto + offset or own bounds); an own body as design space or keep-free body only in Advanced; keep-free boxes and cylinders in both. |
+| 5 Goal & material | "Set the strength" or "Set the mass", then the material | Strength: safety factor (mode B, least material that reaches it). Mass: a budget in g (mode A, stiffest shape with that mass). |
+| 6 Proposals & run | Number of proposals, run | Essential: 3–6 proposals with the same goal, from different random starts, pushed apart by the similarity penalty (`ESSENTIAL_DIV`). Advanced: thickness, materials, shape variety. |
 
-Since the volume series (§2d) Essential ends with step 5 "Reihe berechnen"; steps 5 and 6 above live on in Advanced
-under "Gezielt rechnen".
+Since the volume series (§2d) Essential ends with step 5 "Compute series"; steps 5 and 6 above live on in Advanced
+under "Targeted run".
 
 **Mass budget.** `TopoOptions.massG` replaces the share: after voxelising, `share = massG / (ρ · V_space)` with the
 same `V_space` that the result reports as `domainMassG` (keep-free cells excluded, connectors included). Outside
@@ -294,13 +294,13 @@ typed (the user's report). Cheap values (diameters, load amounts, vectors) use `
 while typing, because a click into the 3D view does not take the focus from the field (found by `e2e/advanced.mjs`:
 the circle load kept the old diameter).
 
-## 2d. Volume series ("Reihe", essential flow)
+## 2d. Volume series ("series", essential flow)
 
 **Why.** Users found it hard to judge how much material can go before a shape becomes useless. Instead of asking for
 a goal first, Essential now computes a coarse **series** of the same task from much to little material; the user
 scrubs through it, sees mass, estimated safety factor and stiffness per step, and picks one to compute fine. Goal,
 material and number of proposals moved out of the flow: material and wanted SF are chosen on the series; Advanced keeps
-"Stärke / Masse vorgeben" under "Gezielt rechnen".
+"Set the strength / Set the mass" under "Targeted run".
 
 **Method** (`sweepTopology` in `core/analysis.ts`, `GenSweep.tsx`).
 
@@ -316,7 +316,7 @@ material and number of proposals moved out of the flow: material and wanted SF a
   does not depend on E, so the peak is independent of the material: SF ≈ 0.85 · σ_allow / peak, mass = share ×
   density. The peaks are kept for every distinct ratio r of the material list, so changing the material afterwards
   only rescales the numbers. The factor 0.85 is calibrated against the normal check of the extracted shape (below).
-- **Fine run:** "Diese Form fein rechnen" adds a variant `continueFrom(step, fine)`: normal grid, start from the
+- **Fine run:** "Compute this shape fine" adds a variant `continueFrom(step, fine)`: normal grid, start from the
   step's shape, then the normal check (`checkRun`). The steps themselves are previews; the coarse-then-fine round of
   the variant study leaves them alone.
 
@@ -357,8 +357,7 @@ fine run itself was right (share 0.051, checked by intercepting the worker messa
 `runStudy` then treated the series steps as coarse proposals and computed further steps fine, and the last of those
 was opened. Fixed in `fineCandidates` (steps are skipped) and covered in `tests/genvariants.test.ts`.
 
-**Honesty in the UI:** "Grobe Vorschau: Auflösung grob, Sicherheitsfaktor geschätzt, keine Fertigungsregeln, Material
-isotrop gerechnet (Druckrichtung erst in der Prüfung)" under the series; SF values are shown as "≈ 12" with "SF (grob)".
+**Honesty in the UI:** "Coarse preview: coarse resolution, estimated safety factor, no manufacturing rules, material computed as isotropic (print direction only in the check)" under the series; SF values are shown as "≈ 12" with "SF (coarse)".
 
 ## 3. Diversity (phase 2)
 
@@ -385,7 +384,7 @@ Formulas in `docs/topology-optimization.md` §3b/§3c. The penalty is
   (`commonGrid`), and compared by IoU = |A ∩ B| / |A ∪ B|.
 - Leader clustering in Pareto order (front first, then by checked SF): a proposal joins the first leader with
   `IoU ≥ IOU_SAME = 0.8`, otherwise it starts a new group.
-- The gallery shows one card per group ("+n ähnliche" opens the members; "Alle zeigen" lists all).
+- The gallery shows one card per group ("+n similar" opens the members; "Alle zeigen" lists all).
 
 ### Honest test on the bracket (Node, 11 280 voxels, 30 % material, 150 iterations)
 
@@ -458,7 +457,7 @@ noise seeds 1–3):
 ## 5. Overhang filter (phase 4)
 
 Langelaar's AM filter (2016) in the density pipeline of both design programs (`OverhangFilter`, formulas in
-`docs/topology-optimization.md` §3a). Set-up: "Ohne Stützen druckbar (Überhänge ≤ 45°)" with the build direction
+`docs/topology-optimization.md` §3a). Set-up: "Printable without supports (overhangs ≤ 45°)" with the build direction
 ±X/±Y/±Z (default: the print direction of the check).
 
 Cantilever test (`tests/topooverhang.test.ts`, 35 % material, built upright):
@@ -491,7 +490,7 @@ coarsest level, refreshed every iteration, is below 1 %.
 | Stop on a compliance plateau (0.1 % over 10 iterations at β = 16) | 150 → 118 design iterations |
 | **Together** (Node, same machine, back to back) | **144 s → 75 s (1.9×)**, stiffness 0.5092 → 0.5063 (−0.6 %) |
 
-**Browser** (headless Chromium in the CI container, `e2e/topo.mjs`, bracket, 35 496 voxels, 30 %, "Schnell"):
+**Browser** (headless Chromium in the CI container, `e2e/topo.mjs`, bracket, 35 496 voxels, 30 %, "Fast"):
 **436 s → 254 s (1.7×)**, stiffness 63 % in both, 150 (cap) → 140 iterations (converged). The study in
 `e2e/genexplore.mjs` before / after: see the final report.
 
@@ -555,21 +554,11 @@ pessimistic on a fresh profile (207 s estimated, 67 s measured) and learns the m
 
 **On hold:** WebGPU (the user moved it to later) and neural generative models.
 
-## 7. Plan
+## 7. Status
 
-| Phase | Content | Status |
-|---|---|---|
-| 0 | Plan | done |
-| 1 | Rename and separate: core to `src/core/topo/`, three programs, colours, bridges, v3 files still open | done |
-| 2 | Diversity: start fields, sampling, similarity penalty, IoU groups, project v4, bracket test | done |
-| 3 | Explore: filters, compare, "Von hier weiter", coarse-then-fine with a time estimate | done |
-| 4 | Overhang filter (Langelaar 2016) | done |
-| 5 | Design from nothing: connectors, box design space, free space in front of supports and loads; topology only removes | done |
-| 6 | Shapes that hold together: robust formulation (mode B), connectivity check, island removal, honest check | done |
-| 7 | UI round: step-by-step flow (from nothing by default, object pick on import, goal "Stärke / Masse vorgeben"), tools, number fields | done |
-| 8 | Volume series: P0 baseline, P1 core (`sweepTopology`, peak stress), P2 UI (Essential flow, `GenSweep`, project format, e2e), P3 several cores, P4 WASM SIMD, P5 WebGPU, P6 docs and final check | done, except P5 (moved to later by the user) |
-
-Not planned for now: neural generative models and GPU computation (WebGPU).
+All planned phases are done: separate programs (1), diversity (2), explore (3), overhang filter (4), design from
+nothing (5), shapes that hold together (6), step-by-step flow (7) and the volume series with several cores and
+WASM SIMD (8). Not built: the WebGPU solver (moved to later by the user) and neural generative models.
 
 ## 8. Deviations from the plan
 
@@ -578,7 +567,7 @@ Not planned for now: neural generative models and GPU computation (WebGPU).
 | Plan | Implemented | Reason |
 |---|---|---|
 | Gold `#ca8a04` for topology Essential | `#a16207` as the accent (buttons, text); `#ca8a04` stays on the start card and in the icon colour | White text on `#ca8a04` has a contrast of about 2.9:1; `#a16207` reaches about 4.9:1. |
-| Gen panel steps 5–7 | Step 7 "Variation & Berechnen" also holds resolution, further settings and speed | The same block is used in the topology optimisation; one place for them in both programs. |
+| Gen panel steps 5–7 | Step 7 "Variation & run" also holds resolution, further settings and speed | The same block is used in the topology optimisation; one place for them in both programs. |
 | Essential values "evenly over the range" | Rounded to two decimals (0.325 → 0.32) | The values are shown and stored; two decimals are enough at this resolution. |
 | Project format unchanged in phase 1 | Unchanged (`designSetup`, `study`, version 3) | As planned; version 4 follows with phase 2. |
 
@@ -620,14 +609,14 @@ Not planned for now: neural generative models and GPU computation (WebGPU).
 
 | Asked for | Implemented | Reason |
 |---|---|---|
-| Five steps (connectors, supports, loads, space, goal) | Six: the run with the number of proposals is step 6 "Vorschläge & Berechnen" | The goal step already holds goal, value and material; the run block (resolution, speed, estimate) is shared with the topology optimisation. |
-| Material (was step 2) | Part of step 5 "Ziel & Material" | The goal's numbers (SF against the allowable stress, mass via density) depend on it. |
-| "Masse vorgeben": stay within the mass budget | The budget is the volume constraint (equality at the optimum, as before with the share); the solid cut lands within −0.3 to −3.6 % | Mode A always uses all material it may; a lighter result is never stiffer. |
-| "Stärke vorgeben": as close as possible to the minimum | Mode B as before (least volume with SF ≥ target) | Robust formulation keeps it on the safe side (§2b: SF a bit above the target). |
+| Five steps (connectors, supports, loads, space, goal) | Six: the run with the number of proposals is step 6 "Proposals & run" | The goal step already holds goal, value and material; the run block (resolution, speed, estimate) is shared with the topology optimisation. |
+| Material (was step 2) | Part of step 5 "Goal & material" | The goal's numbers (SF against the allowable stress, mass via density) depend on it. |
+| "Set the mass": stay within the mass budget | The budget is the volume constraint (equality at the optimum, as before with the share); the solid cut lands within −0.3 to −3.6 % | Mode A always uses all material it may; a lighter result is never stiffer. |
+| "Set the strength": as close as possible to the minimum | Mode B as before (least volume with SF ≥ target) | Robust formulation keeps it on the safe side (§2b: SF a bit above the target). |
 | Essential proposals | Same goal for all, different random starts + similarity penalty | Before, the share / SF was spread over a range (`essentialValues`, removed); with a user-given goal a spread would ignore it. |
-| Advanced value lists (several shares / SFs) | Removed; the goal is one value, variation via thickness, materials and shape variety; "Von hier weiter" still changes the value (also in g) | One goal per study matches the new flow; the Pareto view stays meaningful through the variety. |
+| Advanced value lists (several shares / SFs) | Removed; the goal is one value, variation via thickness, materials and shape variety; "Continue from here" still changes the value (also in g) | One goal per study matches the new flow; the Pareto view stays meaningful through the variety. |
 | Import: pick objects | STEP bodies or STL shells, each picked one its own connector | Separate connectors keep the overlap warning and per-object offsets. |
-| Load tools Fläche, Kreis, Punkt, Pinsel | As asked; lasso stays as a fifth tool in Advanced; the load section no longer shows the mode bar | Brush and lasso are the face tool with a selection mode. |
+| Load tools Face, Circle, Point, Brush | As asked; lasso stays as a fifth tool in Advanced; the load section no longer shows the mode bar | Brush and lasso are the face tool with a selection mode. |
 | Fix the number fields | All number inputs (26), not only position and size | The same bug was in every controlled number input. |
 | — | Default mass: about 30 % of the full design space (2 significant digits) | A starting value the user sees next to the full mass. |
 
@@ -642,7 +631,7 @@ Not planned for now: neural generative models and GPU computation (WebGPU).
 | Series in k segments, each a full start | Two interleaved chains, each continuing | Segments with a full start lost the continuation (stiffness at 13 %: 0.0066 vs 0.0006); interleaved chains keep it (within 3.5 %). |
 | WASM from hand-written WAT, compiled with `wabt` (dev dependency), `.wasm` committed | Binary encoded at run time in TypeScript | No new dependency and no build step; the K1 constants go into the code like the JS kernel. |
 | WebGPU solver (P5) | Not built | Moved to later by the user. |
-| Goal and number of proposals in Essential | Removed from Essential; Advanced "Gezielt rechnen" keeps goal, lists and diversity | As agreed (Essential: only the series). |
+| Goal and number of proposals in Essential | Removed from Essential; Advanced "Targeted run" keeps goal, lists and diversity | As agreed (Essential: only the series). |
 | — | Fine round skips series steps; opening a series shows its fine run or the suggested step | Bugs found by `e2e/gensweep.mjs` (§2d). |
 
 **Connector joints (fix, December 2026)**
@@ -661,8 +650,8 @@ Not planned for now: neural generative models and GPU computation (WebGPU).
 | `tests/genvariants.test.ts` | Variant list and cap, one goal for all proposals (SF or mass budget, different starts), Pareto front, quantisation. |
 | `tests/toposetup.test.ts` (mass budget) | Budget = share × full mass gives the same densities as the share; grey mass within 2 %, solid within 15 %; hint below 5 %. |
 | `tests/numfield.test.ts` | Drafts with comma, sign, exponent; half-typed drafts; clamping, junk, optional fields; display. |
-| `e2e/genscratch.mjs` | Now also: from nothing without a click, load tool by its data attribute, goal "Masse vorgeben" with 25 % of the full mass, every proposal within 15 % of the budget. |
-| `e2e/genflow.mjs` | From nothing by default, steps, number fields (empty, minus, comma, junk, ↑), two-object file with one taken over, "Fläche wählen", load tools, goal buttons and fields, material in the goal, whole-part path and back. |
+| `e2e/genscratch.mjs` | Now also: from nothing without a click, load tool by its data attribute, goal "Set the mass" with 25 % of the full mass, every proposal within 15 % of the budget. |
+| `e2e/genflow.mjs` | From nothing by default, steps, number fields (empty, minus, comma, junk, ↑), two-object file with one taken over, "Pick face", load tools, goal buttons and fields, material in the goal, whole-part path and back. |
 | `tests/genstart.test.ts` | mulberry32, noise volume and seeds, `matchVolume`, resampling, field start, overlap gradient through the chain (finite differences), similarity on a beam, IoU and clustering, common grid, Latin hypercube, diversity sampling. |
 | `tests/topooverhang.test.ts` | Overhang filter forward, finite differences for 3 directions and through the whole chain, cantilever. |
 | `tests/project.test.ts` | Project v4 round trip with all generative parameters; migration of v3 files. |
@@ -670,7 +659,7 @@ Not planned for now: neural generative models and GPU computation (WebGPU).
 | `tests/genrobust.test.ts` | Robust gradients (finite differences: eroded compliance, blueprint volume), cantilever with and without, `solidPieces` (islands, bridges, keep and keep-free cells), the analysis refusing a load on a loose piece, bracket from nothing in mode B: one piece in the optimiser and the exact mesh, check without loose pieces and SF ≥ 0.9 × target (12 000 voxels: SF 7.25, 12.9 g; before the joint fix 6.57). |
 | `e2e/apps.mjs` | Three start cards, steps and colours per program, Essential count / Advanced lists, bridges, `?app=gd`. |
 | `e2e/gen.mjs` | Advanced study of two variants, gallery, open a proposal and back, project round trip opened from the check. |
-| `e2e/genexplore.mjs` | Diversity 3 with coarse-then-fine and overhang filter, groups, filters, compare, "Von hier weiter", overhang row, project v4 round trip. |
+| `e2e/genexplore.mjs` | Diversity 3 with coarse-then-fine and overhang filter, groups, filters, compare, "Continue from here", overhang row, project v4 round trip. |
 | `tests/gensweep.test.ts` | Series on a beam: volumes met, one piece, monotone mass / stiffness / peak, start field; last step vs an independent run (stiffness, iterations); E-independence of shape and peak; relative shares; `peakStress` against the centre stresses. |
 | `tests/wasmkernel.test.ts` | Both WASM modules valid; fine kernel = JS kernel (weights, sub-ranges, empty range) and Galerkin kernel = plain product to 1e-13; matvec, analysis and topology equal with either kernel (fine and Galerkin levels above the WASM threshold); WASM not slower. |
 | `tests/genvariants.test.ts` (series) | `sweepFractions`, `sweepRatios`, `sweepSF` (nearest ratio), `estimateSweep` with chains, `sweepChains` (every step once, ordered), fine round skips series steps. |
