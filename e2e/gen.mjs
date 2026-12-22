@@ -21,7 +21,7 @@ await page.goto(at('gen'));
 await page.getByRole('button', { name: 'Advanced' }).click();
 // the generative design starts from nothing; this test uses a whole part as the design space
 await page.locator('[data-conn-leave]').click();
-await page.getByText('Beispiel laden').click();
+await page.getByText('Beispiel laden (Wandwinkel)').click();
 await page.waitForTimeout(400);
 const clickAt = async (p, view) => {
   const xy = await page.evaluate(([p, view]) => {

@@ -21,7 +21,7 @@ await page.screenshot({ path: `${out}/apps-start.png` });
 // topology optimisation
 await page.locator('[data-app=topo]').click();
 res.pillTopo = await pill();
-await page.getByText('Beispiel laden').click();
+await page.getByText('Beispiel laden (Wandwinkel)').click();
 await page.waitForTimeout(600);
 res.noGuideInTopo = (await page.locator('.guide').count()) === 0;
 res.topoSteps = await page.locator('aside h2').allInnerTexts();

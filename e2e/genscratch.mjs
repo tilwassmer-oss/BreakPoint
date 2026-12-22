@@ -20,7 +20,7 @@ await page.getByRole('button', { name: 'Advanced' }).click();
 const res = {};
 // a new design from nothing is the default: the connector editor is there at once
 res.autoScratch = await page.locator('[data-conn-add]').count() > 0;
-await page.locator('[data-conn-example]').click();
+await page.locator('[data-conn-example="eyes"]').click();
 await page.waitForTimeout(600);
 res.connectors = await page.locator('[data-conn]').count();
 res.boxSize = await page.locator('[data-box-size]').innerText();
@@ -99,7 +99,7 @@ if (await page.locator('[data-study-open]').count()) {
 }
 // the topology optimisation only removes material: no design-space choice there
 await page.goto(new URL('?app=topo', url).href);
-await page.getByText('Beispiel laden').click();
+await page.getByText('Beispiel laden (Wandwinkel)').click();
 await page.waitForTimeout(500);
 res.topoSpaceSelect = await page.locator('#gd-space').count();
 res.topoClear = await page.locator('[data-gd-clear]').count();

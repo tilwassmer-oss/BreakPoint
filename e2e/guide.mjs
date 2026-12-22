@@ -14,7 +14,7 @@ const errors = [];
 page.on('pageerror', (e) => errors.push(String(e)));
 page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
 await page.goto(new URL('?app=check', url).href);
-await page.getByText('Beispiel laden').click();
+await page.getByText('Beispiel laden (Wandwinkel)').click();
 const card = page.locator('.guide-card');
 const title = () => card.locator('h3').innerText();
 const primary = () => card.locator('.guide-foot .primary');

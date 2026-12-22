@@ -43,6 +43,8 @@ export function ConnectorEditor(p: {
   list: Connector[];
   onChange: (list: Connector[]) => void;
   onImport: () => void;
+  /** the clevis bracket example (connectors, keep-free space, supports and loads) */
+  onClevis: () => void;
   /** leave the design from nothing (import a part instead) */
   onLeave: () => void;
   disabled: boolean;
@@ -75,7 +77,10 @@ export function ConnectorEditor(p: {
         <button class="small" disabled={p.disabled} data-conn-add="mesh" onClick={p.onImport}>{t('conn.addMesh')}</button>
       </div>
       {list.length === 0 && (
-        <button class="link" data-conn-example disabled={p.disabled} onClick={() => p.onChange(exampleConnectors())}>{t('conn.example')}</button>
+        <>
+          <button class="link" data-conn-example="clevis" disabled={p.disabled} onClick={p.onClevis}>{t('conn.exampleClevis')}</button>
+          <button class="link" data-conn-example="eyes" disabled={p.disabled} onClick={() => p.onChange(exampleConnectors())}>{t('conn.example')}</button>
+        </>
       )}
       <ul class="conn-list">
         {list.map((c, i) => (

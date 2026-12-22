@@ -17,7 +17,7 @@ page.on('dialog', (d) => d.accept());
 page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
 await page.goto(new URL('?app=topo', url).href);
 await page.getByRole('button', { name: 'Advanced' }).click();
-await page.getByText('Beispiel laden').click();
+await page.getByText('Beispiel laden (Wandwinkel)').click();
 await page.waitForTimeout(400);
 const clickAt = async (p, view) => {
   const xy = await page.evaluate(([p, view]) => {

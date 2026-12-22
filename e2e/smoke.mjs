@@ -16,7 +16,7 @@ const errors = [];
 page.on('pageerror', (e) => errors.push(String(e)));
 page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
 await page.goto(new URL('?app=check', url).href);
-await page.getByText('Beispiel laden').click();
+await page.getByText('Beispiel laden (Wandwinkel)').click();
 await page.waitForTimeout(500);
 
 const clickAt = async (p, view) => {
@@ -105,7 +105,7 @@ const noDropzone = (await page.locator('.drop').count()) === 0;
 await page.locator('.objects button.icon').first().click();
 await page.waitForTimeout(300);
 const dropBack = (await page.locator('.drop').count()) === 1;
-await page.getByText('Beispiel laden').click();
+await page.getByText('Beispiel laden (Wandwinkel)').click();
 await page.waitForTimeout(300);
 const noResultBefore = (await page.locator('.result-panel').count()) === 0;
 await page.locator('input[type=file]').setInputFiles(projPath);
@@ -124,7 +124,7 @@ await page.getByRole('button', { name: /Bearbeiten/ }).click();
 
 // point load + print toggle on a fresh example
 await page.locator('.objects button.icon').first().click();
-await page.getByText('Beispiel laden').click();
+await page.getByText('Beispiel laden (Wandwinkel)').click();
 await page.waitForTimeout(400);
 await clickAt([0, 10, 20], [-1, -0.4, 0.3]);
 await page.getByRole('button', { name: /Punkt/ }).click();

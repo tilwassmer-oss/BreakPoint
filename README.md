@@ -39,7 +39,11 @@ Method details of the two design tools: [docs/topology-optimization.md](docs/top
 
 ## Using BreakPoint
 
-The start screen picks the tool (direct links: `?app=check`, `?app=topo`, `?app=gen`). The loaded part is kept when
+The start screen picks the tool (direct links: `?app=check`, `?app=topo`, `?app=gen`). Every tool offers the
+**clevis bracket example** (a 100 mm base plate with two M5 screw holes and two lugs with a Ø8 pin, 2 × 10 kg pulling
+upwards), ready to compute: in the strength check and the topology optimisation as the part with its supports and
+loads, in the generative design as its four connections only (screw bosses, pin eyes), with the screw access and the
+fork gap kept free. The geometry is built by `scripts/make-clevis.mjs` (`public/examples/clevis.stl`). The loaded part is kept when
 you switch tools with the button at the top left. **Essential ↔ Advanced** (top centre) switches between a simple
 and a full interface; Advanced shows extra rows in place, and active advanced settings stay in effect (a chip
 shows them). The UI is in English and German, with a light and a dark theme. Accent colours: strength check
@@ -234,6 +238,7 @@ the directory receives screenshots):
 
 | Script | Covers |
 |---|---|
+| `clevis` | the clevis example in all three tools, computed as loaded (English UI) |
 | `smoke` | example bracket in Essential: supports, load, result, save/open, report, language, point load, print toggle |
 | `guide` | the step-by-step guide end to end |
 | `advanced` | Advanced mode: load cases, support reactions, probes, views, convergence, circle load, resolution, several bodies |

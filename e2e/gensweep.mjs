@@ -22,7 +22,7 @@ const extra = new URL(url).searchParams.toString();
 const at = (app) => new URL(`?app=${app}` + (extra ? '&' + extra : ''), url).href;
 await page.goto(at('gen'));
 const res = {};
-await page.locator('[data-conn-example]').click();
+await page.locator('[data-conn-example="eyes"]').click();
 await page.waitForTimeout(600);
 const clickAt = async (p, view) => {
   const xy = await page.evaluate(([p, view]) => {

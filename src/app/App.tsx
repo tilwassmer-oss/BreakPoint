@@ -42,7 +42,7 @@ import { fmt, getLang, onLangChange, setLang, t, help, type Key } from '../i18n'
 import { Viewer, type ArrowSpec, type Marking } from '../viewer/viewer';
 import { detailTier, MODEL_DETAIL, RESULT_DETAIL } from '../viewer/detail';
 import type { PublicResult, WorkerIn, WorkerOut } from '../worker/analysis.worker';
-import { exampleBracket } from './examples';
+import { CLEVIS_SPACE, clevisAvoid, clevisBc, clevisConnectors, exampleBracket, loadClevis, type ExampleBc } from './examples';
 import { importFile } from './importers';
 import { matDesc, matName } from './materialText';
 import { analysisPrint, DEFAULT_FILL, layerDirection, legacyFillEnabled, presetOf, PRINT_PRESETS, samePrint, type PrintPreset } from './printSetup';
@@ -1085,7 +1085,7 @@ export function App() {
   }
 
   /** Build the analysed model from the bodies marked as test object; show the surroundings. */
-  function finalize(list: Body[], name = fileName, offerGuide = true) {
+  function finalize(list: Body[], name = fileName, offerGuide = true, preset?: (m: TriMesh) => ExampleBc) {
     const test = list.filter((b) => b.role === 'test');
     const env = list.filter((b) => b.role === 'env');
     setAssigning(false);
@@ -1107,6 +1107,42 @@ export function App() {
     const guided = offerGuide && !gd;
     setTool(guided ? 'none' : 'fixed');
     if (guided) setGuide((g) => Math.abs(g) + 1);
+    if (preset) applyPreset(preset(m.mesh));
+  }
+
+  /** supports and loads of an example (forces pulling upwards); no tool active, so the run can start at once */
+  function applyPreset(bc: ExampleBc) {
+    setTool('none');
+    setSupports(bc.supports.map((x) => ({ id: nextId++, type: x.type, triangles: x.triangles, axes: ALL_AXES, bed: DEFAULT_BED })));
+    setLoads(bc.loads.map((l): LoadRegion => ({
+      id: nextId++, triangles: l.triangles, seed: l.triangles[0], shape: 'face', radius: 0, kind: 'force', kg: l.kg, dir: 'up',
+      vec: [0, 0, 1], point: null, torqueNm: 1, case: 0, via: 'direct',
+    })));
+  }
+
+  /** the clevis bracket, ready to compute: the part with supports and loads, or (generative design) its connectors,
+   * keep-free space for the screws and the fork, and a design space above the mounting face */
+  async function loadClevisExample() {
+    if (gen) {
+      applyConnectors(clevisConnectors(), {
+        setup: (x) => ({ ...x, space: { kind: 'box', offset: SCRATCH_MARGIN, min: CLEVIS_SPACE.min, max: CLEVIS_SPACE.max }, avoid: { ...x.avoid, shapes: clevisAvoid() } }),
+        preset: clevisBc,
+      });
+      return;
+    }
+    setImporting(true);
+    setImportError(null);
+    try {
+      const name = 'clevis-bracket.stl';
+      const list = bodiesFromParts([{ name, soup: await loadClevis() }], name);
+      setConnectors(null);
+      setFileName(name);
+      finalize([{ ...list[0], role: 'test' }], name, false, clevisBc);
+    } catch (e) {
+      setImportError(t('import.error', { msg: String((e as Error).message ?? e) }));
+    } finally {
+      setImporting(false);
+    }
   }
 
   /** the set-up of a design from nothing: a box around the connectors, the connectors solid, their bores and
@@ -1121,11 +1157,12 @@ export function App() {
   }
 
   /** start a design from nothing, or change its connectors (the model is rebuilt; supports and loads belong to the old faces) */
-  function applyConnectors(list: Connector[]) {
+  function applyConnectors(list: Connector[], opt?: { setup?: (x: TopoSetup) => TopoSetup; preset?: (m: TriMesh) => ExampleBc }) {
     if ((supports.length || loads.length) && !window.confirm(t('conn.resetBc'))) return;
     const first = connectors === null;
     setConnectors(list);
-    const setupNow = first ? scratchSetup({ ...defaultTopoSetup(dsetup.volume), mode: dsetup.mode, sfTarget: dsetup.sfTarget }) : scratchSetup(dsetup);
+    const base = first ? scratchSetup({ ...defaultTopoSetup(dsetup.volume), mode: dsetup.mode, sfTarget: dsetup.sfTarget }) : scratchSetup(dsetup);
+    const setupNow = opt?.setup ? opt.setup(base) : base;
     const mesh = connectorsModel(list);
     setFileName(t('conn.model'));
     setImportError(null);
@@ -1140,7 +1177,7 @@ export function App() {
       return;
     }
     pendingSetup.current = setupNow;
-    finalize([{ id: nextId++, name: t('conn.model'), mesh, role: 'test' }], t('conn.model'), false);
+    finalize([{ id: nextId++, name: t('conn.model'), mesh, role: 'test' }], t('conn.model'), false, opt?.preset);
   }
 
   /** leave the design from nothing: back to importing a part */
@@ -2456,6 +2493,9 @@ export function App() {
               <div>{importing ? t('import.loading') : t('import.drop')}</div>
               <small>{t('import.formats')}</small>
             </div>
+            <button class="link" data-example="clevis" disabled={importing} onClick={() => void loadClevisExample()}>
+              {t('import.exampleClevis')}
+            </button>
             <button class="link" onClick={() => loadBodies(bodiesFromParts([{ name: 'bracket.stl', soup: exampleBracket() }], 'bracket.stl'), 'bracket.stl')}>
               {t('import.example')}
             </button>
@@ -2531,7 +2571,7 @@ export function App() {
   const scratchSec = connectors !== null && (
     <section class="scratch-sec">
       <h2><StepIcon name="model" n={1} />{t('conn.step')} <Info text={t('conn.help')} /></h2>
-      <ConnectorEditor list={connectors} onChange={applyConnectors} disabled={!!running} onLeave={leaveScratch}
+      <ConnectorEditor list={connectors} onChange={(l) => applyConnectors(l)} disabled={!!running} onLeave={leaveScratch} onClevis={() => void loadClevisExample()}
         onImport={() => {
           const el = document.createElement('input');
           el.type = 'file';
