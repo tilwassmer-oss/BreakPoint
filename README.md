@@ -29,6 +29,9 @@ could hurt someone.
 **Feedback and bugs:** please open an issue at https://github.com/tilwassmer-oss/BreakPoint/issues. A test result
 from a real part (geometry, print settings, how it was loaded, where and at what load it broke) helps most.
 
+**License:** MIT (see [LICENSE](LICENSE)). Third-party parts keep their own licences: three.js and Preact
+(MIT), occt-import-js for STEP import (LGPL-2.1, Open CASCADE).
+
 Developed with heavy use of AI coding tools. The detailed documentation below is in German.
 
 ---
@@ -538,4 +541,4 @@ Ebenfalls für später notiert (Wunsch, noch nicht geplant):
   Stahl-Gegenstücke; feste Linienauflager klemmen den Stab (3,4× zu steif, Bruch am Auflager).
 
 ## Lizenzen
-three.js (MIT), Preact (MIT), occt-import-js (LGPL-2.1, OpenCascade) – siehe `node_modules/*/LICENSE`.
+BreakPoint selbst: MIT (siehe `LICENSE`). Fremdbibliotheken: three.js (MIT), Preact (MIT), occt-import-js (LGPL-2.1, OpenCascade) – siehe `node_modules/*/LICENSE`.
